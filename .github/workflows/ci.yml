@@ -25,7 +25,8 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl libc++-dev libc++abi-dev
+          # sway and swaybg are for tests/overlay.rs, which drives the overlay on a headless sway.
+          apt-get install -y --no-install-recommends ca-certificates curl libc++-dev libc++abi-dev sway swaybg
           rustup component add clippy rustfmt
 
       - uses: actions/checkout@v7.0.1
@@ -56,6 +57,8 @@ jobs:
 
       - name: Tests
         run: cargo test --locked
+        env:
+          SS_OCR_E2E: "1" # a missing sway fails the overlay tests instead of skipping them
 
       - name: Build
         run: cargo build --release --locked
