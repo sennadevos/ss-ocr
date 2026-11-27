@@ -25,6 +25,32 @@ pub struct Record {
     objects: Vec<Object>,
 }
 
+/// Move every position in a raw record by `(-dx, -dy)`: the `bbox` corners and the `mask`
+/// outlines, which are flat lists of x, y pairs. Used to report positions relative to the
+/// selection after the model saw it with a margin around it.
+pub fn shift(value: &mut Value, dx: i64, dy: i64) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match (key.as_str(), child) {
+                    ("bbox" | "mask", Value::Array(numbers)) if numbers.iter().all(Value::is_number) => {
+                        for (i, number) in numbers.iter_mut().enumerate() {
+                            let by = if i % 2 == 0 { dx } else { dy };
+                            *number = match number.as_i64() {
+                                Some(whole) => Value::from(whole - by),
+                                None => Value::from(number.as_f64().unwrap_or(0.0) - by as f64),
+                            };
+                        }
+                    }
+                    (_, child) => shift(child, dx, dy),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| shift(item, dx, dy)),
+        _ => {}
+    }
+}
+
 impl Record {
     pub fn from_value(value: Value) -> Result<Self, serde_json::Error> {
         serde_json::from_value(value)
@@ -116,6 +142,26 @@ mod tests {
             {"bbox": [0, 0, 50, 20], "string": "first"},
         ]}));
         assert_eq!(r.text(), "first\nsecond");
+    }
+
+    #[test]
+    fn shift_moves_boxes_and_masks_and_nothing_else() {
+        let mut v = json!({
+            "scene": {"style": "screenshot"},
+            "objects": [{"id": 1, "bbox": [10, 20, 30, 40], "score": 0.5, "mask": [10, 20, 11, 21, 12.5, 22]}],
+            "text": [{"string": "x", "bbox": [5, 5, 6, 6]}],
+            "relations": [{"subject": 1, "object": 4}],
+        });
+        shift(&mut v, 5, 3);
+        assert_eq!(
+            v,
+            json!({
+                "scene": {"style": "screenshot"},
+                "objects": [{"id": 1, "bbox": [5, 17, 25, 37], "score": 0.5, "mask": [5, 17, 6, 18, 7.5, 19]}],
+                "text": [{"string": "x", "bbox": [0, 2, 1, 3]}],
+                "relations": [{"subject": 1, "object": 4}],
+            })
+        );
     }
 
     #[test]

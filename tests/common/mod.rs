@@ -41,8 +41,15 @@ pub fn text_of(stdout: &str) -> Result<&str, String> {
 
 /// Whether `stdout` is a reading of the sample image, and if not, why.
 pub fn check_sample(stdout: &str) -> Result<(), String> {
+    check_sample_lines(stdout, 0..usize::MAX)
+}
+
+/// The same for a selection that holds only some lines of the sample, counted from 0.
+pub fn check_sample_lines(stdout: &str, lines: std::ops::Range<usize>) -> Result<(), String> {
     let text = text_of(stdout)?;
     let golden = std::fs::read_to_string(format!("{ROOT}/tests/golden/sample.txt")).expect("golden file");
+    let golden: Vec<&str> = golden.lines().skip(lines.start).take(lines.end - lines.start).collect();
+    let golden = golden.join("\n");
     let (got, want): (Vec<&str>, Vec<&str>) = (text.lines().collect(), golden.lines().collect());
     if got.len() != want.len() {
         return Err(format!("line count differs.\ngot:\n{text}\nwant:\n{golden}"));

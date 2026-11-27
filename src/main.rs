@@ -33,7 +33,7 @@ Options:
   --output NAME       read an output without asking, e.g. eDP-1
   --region X,Y,WxH    with --output: only this part, in pixels of that output
   --outputs           list the outputs and how the compositor captures them
-  --save PATH         also write the image that goes to the model as a PNG
+  --save PATH         also write the image that was read as a PNG
   --no-clipboard      do not touch the clipboard
   --no-notify         do not send a notification
   --json              print the model's raw record
@@ -238,11 +238,21 @@ fn run(args: Args) -> ExitCode {
     {
         return fail(&e);
     }
-    let value = match infer(&image) {
+    // A selection off the screen is given room before the model reads it; a file goes as it is.
+    let value = if args.file.is_some() {
+        infer(&image)
+    } else {
+        let (padded, (left, top)) = image::pad_for_model(&image);
+        infer(&padded).map(|mut value| {
+            record::shift(&mut value, left as i64, top as i64);
+            value
+        })
+    };
+    drop(image);
+    let value = match value {
         Ok(value) => value,
         Err(e) => return fail(&e),
     };
-    drop(image);
 
     if args.json {
         println!("{}", pretty(&value));

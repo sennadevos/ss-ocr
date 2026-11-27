@@ -409,6 +409,30 @@ fn flipped_270_with_fractional_scale() {
     both_selections("f270", (630, 1350), "1.5", "flipped-270");
 }
 
+/// A tight selection of two lines comes out as those two lines. Without the margin that
+/// `pad_for_model` adds, the model returns this very selection as overlapping fragments.
+#[test]
+fn a_tight_selection_reads_its_text() {
+    let Some(sway) = Sway::start("tight", (900, 420), "1", "normal") else {
+        return;
+    };
+    sway.wait_for_wallpaper();
+    let mut mouse = Mouse::connect(&sway.runtime, &sway.display);
+    mouse.park();
+    let (child, log) = start_overlay(&sway, &[]);
+    let (from, to) = TOP_LEFT_PART;
+    mouse.move_to(from.0, from.1);
+    mouse.button(BTN_LEFT, ButtonState::Pressed);
+    mouse.move_to(to.0, to.1);
+    mouse.button(BTN_LEFT, ButtonState::Released);
+    let out = child.wait_with_output().unwrap();
+    let log = log.join().unwrap();
+    assert!(out.status.success(), "exit {}\n{log}", out.status);
+    if let Err(why) = common::check_sample_lines(&String::from_utf8_lossy(&out.stdout), 0..2) {
+        panic!("{why}\n{log}");
+    }
+}
+
 /// Whatever is on screen: dragging a rectangle must hand the model the very pixels that a
 /// direct capture of that rectangle gives. Needs no wallpaper, so it also runs against a
 /// compositor given through `SS_OCR_E2E_COMPOSITOR`.

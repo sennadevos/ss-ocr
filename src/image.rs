@@ -57,6 +57,65 @@ fn decode(reader: impl BufRead + Seek) -> Result<Rgb, png::DecodingError> {
     })
 }
 
+/// Margin added on every side, as a share of the image's shorter side.
+const MARGIN: f64 = 0.5;
+/// The padded image is never more than this many times wider than high, or higher than wide.
+const MAX_ASPECT: f64 = 2.0;
+
+/// Centre a screen selection on a larger canvas before the model sees it. Returns the canvas
+/// and where the selection sits on it.
+///
+/// Mirage reads text that fills the frame badly: a tight, wide selection of one or two lines
+/// comes back as overlapping fragments ("Error: CO nnection refused (Os (OS error 111)").
+/// With room around it the same selection reads cleanly. The margin and the aspect limit were
+/// chosen on crops of `sample.png` only; see the README. The canvas takes the average colour
+/// of the selection's outermost pixels, so no edge is added for the model to trip over.
+pub fn pad_for_model(image: &Rgb) -> (Rgb, (u32, u32)) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 {
+        return (
+            Rgb {
+                width: image.width,
+                height: image.height,
+                data: image.data.clone(),
+            },
+            (0, 0),
+        );
+    }
+    let pixel = |x: usize, y: usize| &image.data[(y * w + x) * 3..(y * w + x) * 3 + 3];
+    let border = (0..w)
+        .flat_map(|x| [(x, 0), (x, h - 1)])
+        .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
+    let (mut sum, mut count) = ([0u64; 3], 0u64);
+    for (x, y) in border {
+        for (total, value) in sum.iter_mut().zip(pixel(x, y)) {
+            *total += *value as u64;
+        }
+        count += 1;
+    }
+    let fill = sum.map(|total| (total / count) as u8);
+
+    let margin = (MARGIN * w.min(h) as f64).round() as usize;
+    let (mut canvas_w, mut canvas_h) = (w + 2 * margin, h + 2 * margin);
+    canvas_h = canvas_h.max((canvas_w as f64 / MAX_ASPECT).ceil() as usize);
+    canvas_w = canvas_w.max((canvas_h as f64 / MAX_ASPECT).ceil() as usize);
+    let (left, top) = ((canvas_w - w) / 2, (canvas_h - h) / 2);
+
+    let mut data = fill.repeat(canvas_w * canvas_h);
+    for y in 0..h {
+        let at = ((top + y) * canvas_w + left) * 3;
+        data[at..at + w * 3].copy_from_slice(&image.data[y * w * 3..(y + 1) * w * 3]);
+    }
+    (
+        Rgb {
+            width: canvas_w as u32,
+            height: canvas_h as u32,
+            data,
+        },
+        (left as u32, top as u32),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +176,50 @@ mod tests {
         // Two pixels, bits 1 and 0, packed into one byte at the high end.
         let png = encode(ColorType::Grayscale, BitDepth::One, 2, 1, &[0b1000_0000]);
         assert_eq!(decode(Cursor::new(png)).unwrap().data, [255, 255, 255, 0, 0, 0]);
+    }
+
+    #[test]
+    fn padding_centres_the_image_on_its_border_colour() {
+        // 4 by 2, border pixels all (10, 20, 30): every pixel is on the border here.
+        let image = Rgb {
+            width: 4,
+            height: 2,
+            data: [10, 20, 30].repeat(8),
+        };
+        let (padded, (left, top)) = pad_for_model(&image);
+        // Margin is half the shorter side: 1 pixel each side, so 6 by 4, within 2:1.
+        assert_eq!((padded.width, padded.height), (6, 4));
+        assert_eq!((left, top), (1, 1));
+        assert_eq!(padded.data, [10, 20, 30].repeat(24));
+    }
+
+    #[test]
+    fn padding_keeps_the_pixels_and_limits_the_aspect() {
+        // One line of text is far wider than high: 40 by 2, with a recognisable middle.
+        let mut data = [100u8, 100, 100].repeat(80);
+        data[(40 + 7) * 3..(40 + 7) * 3 + 3].copy_from_slice(&[1, 2, 3]); // pixel (7, 1)
+        let image = Rgb {
+            width: 40,
+            height: 2,
+            data,
+        };
+        let (padded, (left, top)) = pad_for_model(&image);
+        assert_eq!(
+            (padded.width, padded.height),
+            (42, 21),
+            "42 wide needs 21 high to stay within 2:1"
+        );
+        assert_eq!((left, top), (1, 9));
+        let at = ((top + 1) * padded.width + left + 7) as usize * 3;
+        assert_eq!(padded.data[at..at + 3], [1, 2, 3]);
+        // The same the other way round.
+        let tall = Rgb {
+            width: 2,
+            height: 40,
+            data: [5u8, 5, 5].repeat(80),
+        };
+        let (padded, _) = pad_for_model(&tall);
+        assert_eq!((padded.width, padded.height), (21, 42));
     }
 
     #[test]
