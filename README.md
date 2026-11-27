@@ -84,6 +84,7 @@ podman run --rm -v "$PWD:/work:Z" -v cargo-registry:/usr/local/cargo/registry -w
 
 ## Next release
 
+- Replace grim and slurp with a built-in capture and selection overlay that freezes the screen. Design and plan: `docs/overlay-design.md` (proposed, not started).
 - Rename the binary from `shot2text` to `ss-ocr` (binary name in `Cargo.toml`, release asset name in `.github/workflows/ci.yml`, notification app name, temp directory prefix, usage text, `AGENTS.md`, this README).
 
 ## Ideas
