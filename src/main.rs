@@ -1,10 +1,14 @@
 //! Select a region, read it with a local vision model, put the text on the clipboard.
 //!
-//! Host side of the PoC. Bind it to a key in your compositor.
+//! One self-contained binary: the Cactus engine and the Mirage weights are linked in.
+//! Bind it to a key in your compositor.
 
+mod engine;
+mod image;
 mod record;
 mod wlclip;
 
+use std::borrow::Cow;
 use std::fs::DirBuilder;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -22,15 +26,14 @@ Select a region, read it with a local vision model, put the text on the clipboar
 Usage: shot2text [options]
 
 Options:
-  --file PATH     use this image instead of taking a screenshot
+  --file PATH     use this PNG instead of taking a screenshot
   --no-clipboard  do not touch the clipboard
   --no-notify     do not send a notification
   --json          print the model's raw record
   -h, --help      show this help
 
 Environment:
-  SS_OCR_RUNTIME  container CLI to use (default: podman, else docker)
-  SS_OCR_IMAGE    image tag to run (default: ss-ocr)
+  SS_OCR_WEIGHTS  path to a Mirage .cact file to use instead of the built-in one
 ";
 
 // Tried only when the compositor has no data-control protocol (GNOME) or the session is X11.
@@ -141,40 +144,20 @@ fn copy_to_clipboard(text: &str) -> bool {
     false
 }
 
-enum InferError {
-    /// Neither podman nor docker is installed, and `SS_OCR_RUNTIME` is unset.
-    NoRuntime,
-    /// The container CLI could not be started.
-    RuntimeMissing(String),
-    /// The container ran and failed; carries its stderr.
-    Failed(String),
-    /// The container's output was not the record we expect.
-    BadRecord(String),
-}
+/// The Mirage weights this binary was built with.
+static WEIGHTS: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/mirage.cact"));
 
-/// Container CLI to use: `$SS_OCR_RUNTIME`, else podman, else docker.
-///
-/// Anything with a docker-compatible `run` command works.
-fn runtime() -> Option<String> {
-    if let Some(wanted) = std::env::var("SS_OCR_RUNTIME").ok().filter(|w| !w.is_empty()) {
-        return Some(wanted);
-    }
-    ["podman", "docker"].into_iter().find(|n| on_path(n)).map(String::from)
-}
-
-fn infer(path: &Path) -> Result<Value, InferError> {
-    let runtime = runtime().ok_or(InferError::NoRuntime)?;
-    let image = std::env::var("SS_OCR_IMAGE").ok().filter(|i| !i.is_empty()).unwrap_or_else(|| "ss-ocr".into());
-    let out = Command::new(&runtime)
-        .args(["run", "--rm", "--network=none", "--security-opt", "label=disable", "-v"])
-        .arg(format!("{}:/shot.png:ro", path.display()))
-        .args([image.as_str(), "/shot.png"])
-        .output()
-        .map_err(|_| InferError::RuntimeMissing(runtime))?;
-    if !out.status.success() {
-        return Err(InferError::Failed(String::from_utf8_lossy(&out.stderr).into_owned()));
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| InferError::BadRecord(format!("unreadable model output: {e}")))
+/// Run the model on a PNG and return its raw JSON record.
+fn infer(path: &Path) -> Result<Value, String> {
+    let rgb = image::load_png(path)?;
+    let weights: Cow<[u8]> = match std::env::var_os("SS_OCR_WEIGHTS").filter(|p| !p.is_empty()) {
+        Some(custom) => std::fs::read(&custom)
+            .map(Cow::Owned)
+            .map_err(|e| format!("cannot read {}: {e}", Path::new(&custom).display()))?,
+        None => Cow::Borrowed(WEIGHTS),
+    };
+    let mut mirage = engine::Mirage::load(&weights).map_err(|e| e.to_string())?;
+    mirage.describe(&rgb).map_err(|e| e.to_string())
 }
 
 /// The last `n` characters of `s`.
@@ -230,22 +213,8 @@ fn run(args: Args) -> ExitCode {
 
     let value = match infer(&shot) {
         Ok(value) => value,
-        Err(InferError::NoRuntime) => {
-            eprintln!("no container runtime found: install podman or docker, or set SS_OCR_RUNTIME");
-            return ExitCode::from(1);
-        }
-        Err(InferError::RuntimeMissing(program)) => {
-            notify("shot2text failed", &format!("container runtime not found: {program}"));
-            eprintln!("container runtime not found: {program}");
-            return ExitCode::from(2);
-        }
-        Err(InferError::Failed(stderr)) => {
-            notify("shot2text failed", tail(&stderr, 300));
-            eprintln!("{stderr}");
-            return ExitCode::from(2);
-        }
-        Err(InferError::BadRecord(message)) => {
-            notify("shot2text failed", &message);
+        Err(message) => {
+            notify("shot2text failed", tail(&message, 300));
             eprintln!("{message}");
             return ExitCode::from(2);
         }

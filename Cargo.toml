@@ -9,6 +9,7 @@ name = "shot2text"
 path = "src/main.rs"
 
 [dependencies]
+png = "0.18.1"
 rustix = { version = "1.1.6", features = ["net", "stdio", "process"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
@@ -16,3 +17,6 @@ serde_json = { version = "1.0.154", features = ["preserve_order"] }
 [profile.release]
 lto = true
 strip = true
+
+[build-dependencies]
+cc = "1.12.0"

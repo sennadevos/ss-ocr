@@ -2,62 +2,83 @@
 
 Run `shot2text` from a key binding, select a region, and a small local vision model reads it. Recognised text lands on the clipboard and in a notification; when there is no text the notification shows a short description and the clipboard is left alone.
 
+It is one compiled binary (about 23 MB, of which 21.6 MB is the model). The inference engine and the model weights are linked in; there is no Python, no container and no network at run time. The only shared libraries it needs are glibc and libgcc_s.
+
 ## State (2026-11-27)
 
-Proof of concept. v0.2.0 (Python host side) is released. The host side has since been rewritten in Rust (this branch, unreleased); the output is byte-identical to the Python version on `sample.png`. What stays Python is `infer.py`, because the Mirage engine (`cactus-compute`) is a Python package with no Rust API we know of.
+Proof of concept, Linux only. v0.2.0 (Python host plus a container) is released. This branch is the Rust rewrite and is unreleased, version `0.3.0-dev`.
 
-Done and verified:
+Done and verified (x86_64):
 
-- Inference: `cactus-compute` 4.2.7 with its Mirage model (51 M parameters, about 22 MB) runs on this CPU-only x86_64 machine, in a container with no network. About 2 s per screenshot end to end, of which about 1.2 s is the model.
-- `shot2text --file sample.png --no-clipboard --no-notify` reads the generated sample correctly apart from two punctuation slips.
+- Inference: the Cactus engine (release 4.1.4, the one `cactus-compute` 4.2.7 pins) runs Mirage (51 M parameters, `mirage.cact`, 21.6 MB) in-process on this CPU-only machine. About 1.3 s per screenshot end to end, cold start included.
+- `shot2text --file sample.png --no-clipboard --no-notify` and `--json` give byte-identical output to the old Python and container version. Checked with binaries built on Debian 13 (libc++ 19, which needs the shim below) and Fedora 44 (libc++ 22).
+- Native Wayland clipboard on niri: text set, pasted twice with wl-paste.
+- Unit tests (`cargo test`, 18) and clippy are clean.
 
-Not yet verified:
+Not verified:
 
-- The interactive path (slurp for the selection, grim for the grab) has not been run by an agent, because it takes over the screen. Esc in slurp makes the script exit at once.
+- The interactive path (slurp for the selection, grim for the grab) has not been run by an agent, because it takes over the screen. Esc in slurp makes the program exit at once.
+- Anything but x86_64 Linux. `scripts/fetch-engine.sh` knows the aarch64 archive's digest from the release manifest, but nothing was built or run there.
+- Clipboard fallbacks (`wl-copy`, `xclip`, `xsel`) and compositors other than niri.
+
+## How it works
 
 Selection uses slurp and grim, so it runs on any compositor those support. Binding it to a key is up to you: point your compositor's keybind at the `shot2text` binary. The screen is not frozen during selection.
 
-Clipboard: on Wayland the script sets the clipboard itself, with no wl-clipboard. `src/wlclip.rs` speaks the Wayland protocol directly (ext-data-control-v1, or the older wlr-data-control) and starts a small background copy of the same binary (`shot2text --clipboard-owner`, an internal flag) that serves pastes until something else takes the clipboard. Verified on niri only: text set and pasted twice with wl-paste, and the owner process exits once another client takes the clipboard. Compositors without a data-control protocol (GNOME at the time of writing) and X11 sessions fall back to `wl-copy`, `xclip` or `xsel` if one is installed; those fallbacks are untested. With none available the text is printed to stdout and the script exits with status 3.
+Inference: `src/engine.rs` declares three functions of the engine's C ABI (`cactus_load`, `cactus_models`, `cactus_describe`, from `cactus.h`) and wraps them for Mirage. The engine is Cactus Compute's prebuilt `libcactus.a`; as far as we found, its source is not published, only the binaries, which Cactus Compute releases on Hugging Face under Apache-2.0 (the weights are Apache-2.0 too). Weights are embedded with `include_bytes!`, and `SS_OCR_WEIGHTS=/path/to/other.cact` swaps them at run time. `src/image.rs` decodes the PNG to RGB, so `--file` takes PNG only (grim writes PNG).
+
+Why our own bindings: the Rust crates `cactus-sys` and `cactus-rs` are not official. They come from an individual's repo (`hxphsts/cactus-rs`), and Cactus Compute's own repo contains no Rust. Three functions did not justify a third-party build script that downloads and links binaries. If you want them anyway, `cactus-sys` also solves the linking below.
+
+Linking: `libcactus.a` was built against LLVM's libc++, not libstdc++, so `build.rs` links static `libc++` and `libc++abi`. Debian 13's libc++ 19 lacks `std::__1::__hash_memory`, which the engine needs (libc++ 22 on Fedora 44 has it); `shim/libcxx_compat.c` supplies a weak copy so such systems link too.
+
+Clipboard: on Wayland the program sets the clipboard itself, with no wl-clipboard. `src/wlclip.rs` speaks the Wayland protocol directly (ext-data-control-v1, or the older wlr-data-control) and starts a small background copy of the same binary (`shot2text --clipboard-owner`, an internal flag) that serves pastes until something else takes the clipboard. Compositors without a data-control protocol (GNOME at the time of writing) and X11 sessions fall back to `wl-copy`, `xclip` or `xsel` if one is installed. With none available the text is printed to stdout and the program exits with status 3.
 
 Notifications are optional: they use `notify-send` (libnotify) and a running notification daemon when available, and are skipped silently otherwise. The result still goes to the clipboard.
 
-Containers: the script uses podman if present, else docker. It is developed and tested with podman only; docker and kiri should work too but are untested. Set `SS_OCR_RUNTIME` to any docker-compatible CLI to override, and `SS_OCR_IMAGE` to use a different image tag (default `ss-ocr`).
+Exit codes: 0 done, 1 selection cancelled, 2 failure (screenshot, image, model), 3 no clipboard method worked.
 
 ## Files
 
-- `Cargo.toml`, `Cargo.lock`: the host side is one crate, binary `shot2text`. Dependencies: `rustix` (sockets with fd passing, no libc by hand), `serde`, `serde_json` (with `preserve_order`, since the scene description follows the model's key order).
-- `src/main.rs`: triggers the screenshot, runs the container, copies and notifies.
-- `src/record.rs`: turns Mirage's record into lines of text and a description.
+- `Cargo.toml`, `Cargo.lock`: one crate, binary `shot2text`. Dependencies: `rustix` (sockets with fd passing), `serde`, `serde_json` (with `preserve_order`: the scene description follows the model's key order), `png`; `cc` at build time.
+- `build.rs`, `shim/libcxx_compat.c`: link the engine and libc++ statically.
+- `scripts/fetch-engine.sh`: downloads the pinned `libcactus.a` and `mirage.cact` into `vendor/` (git-ignored) and checks their SHA-256. The pins live in that script.
+- `src/main.rs`: command line, slurp and grim, clipboard fallbacks, notifications.
+- `src/engine.rs`: the engine's C ABI and the safe Mirage wrapper.
+- `src/image.rs`: PNG to RGB.
+- `src/record.rs`: Mirage's record to lines of text and a description.
 - `src/wlclip.rs`: native Wayland clipboard setter.
-- `infer.py` and `Containerfile`: container side, still Python. Engine and weights are baked into the image at build time so it runs offline.
 - `sample.png`: generated test image.
 
 ## Build and run
 
+You need a C compiler and static libc++ (Debian/Ubuntu: `apt install libc++-dev libc++abi-dev`; Fedora: `dnf install libcxx-static libcxxabi-static`). Set `LIBCXX_DIR` if `build.rs` cannot find them.
+
 ```sh
-podman build -t ss-ocr .     # or: docker build -t ss-ocr .
-cargo build --release        # needs a C linker (cc); see below if the host has none
+scripts/fetch-engine.sh      # once: engine and weights into vendor/
+cargo build --release
 ./target/release/shot2text                      # select a region, result goes to the clipboard
 ./target/release/shot2text --file sample.png    # skip the screenshot
 ./target/release/shot2text --file sample.png --json   # the model's raw record
-cargo test                   # unit tests, no model or compositor needed
+cargo test                   # unit tests, no model run or compositor needed
 ```
 
-On an immutable host with no `cc`, build and test in a container (the binary runs fine on the host afterwards):
+On an immutable host with no `cc`, build in a container (the binary runs fine on the host afterwards):
 
 ```sh
 podman run --rm -v "$PWD:/work:Z" -v cargo-registry:/usr/local/cargo/registry -w /work \
-  docker.io/library/rust:1.100-slim cargo build --release
+  docker.io/library/rust:1.100-slim sh -c \
+  'apt-get update && apt-get install -y libc++-dev libc++abi-dev && cargo build --release'
 ```
 
 ## Model notes
 
-- Mirage returns one JSON record: scene, objects with boxes and masks, text lines with boxes and scores, relations, and a reasoning trace. It also has `extract(image, schema)` for structured answers. Its text reader is Latin script only.
-- LFM2.5-VL (450M, 1.6B) is the other candidate, for free-form descriptions and questions about the image. Cactus's engine package for it (`cactus-engine` 2.2.2) ships wheels for arm64 only, so on this machine it would run through llama.cpp with LiquidAI's GGUF files. Not tried yet.
+- Mirage returns one JSON record: scene, objects with boxes and masks, text lines with boxes and scores, relations, and a reasoning trace. The engine also takes options for sections, fields, a confidence threshold and a form for structured answers (`cactus_describe`'s options argument; we pass `{}`). Its text reader is Latin script only.
+- LFM2.5-VL (450M, 1.6B) is the other candidate, for free-form descriptions and questions about the image. Not tried. Cactus's `cactus-engine` package for it ships wheels for arm64 only; whether the same `libcactus.a` runs it is unchecked.
 
-## Ideas for the plan
+## Ideas
 
-- Keep the model loaded in a small daemon; a cold start per keypress is most of the 2 s.
-- A second mode or key for "describe" and for asking a question about the selection, backed by LFM2.5-VL.
+- Keep the model loaded in a small daemon; loading the weights per keypress is probably most of the 1.3 s (not measured separately).
+- A second mode or key for "describe" and for asking a question about the selection.
 - Freeze the screen during selection (grab the whole output first, select on the still, then crop).
 - Measure text accuracy on real screenshots (code, small fonts, light and dark themes) before choosing the default model.
+- Accept more image formats than PNG for `--file`.
