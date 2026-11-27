@@ -1,23 +1,23 @@
-# screenshot-to-text PoC
+# ss-ocr
 
-Press Super+O, select a region, and a small local vision model reads it. Recognised text lands on the clipboard and in a notification; when there is no text the notification shows a short description and the clipboard is left alone.
+Run `shot2text.py` from a key binding, select a region, and a small local vision model reads it. Recognised text lands on the clipboard and in a notification; when there is no text the notification shows a short description and the clipboard is left alone.
 
 ## State (2026-11-27)
 
-Proof of concept, local only, not yet a repo. Next step agreed with Senna: create a GitHub repo under `sennadevos` and write a plan for making it better.
+Proof of concept. v0.1.0 released; the next step is a plan for making it better.
 
 Done and verified:
 
-- Inference: `cactus-compute` 4.2.7 with its Mirage model (51 M parameters, about 22 MB) runs on this CPU-only x86_64 machine, in a container with `--network=none`. About 2 s per screenshot end to end, of which about 1.2 s is the model.
+- Inference: `cactus-compute` 4.2.7 with its Mirage model (51 M parameters, about 22 MB) runs on this CPU-only x86_64 machine, in a container with no network. About 2 s per screenshot end to end, of which about 1.2 s is the model.
 - `./shot2text.py --file sample.png --no-clipboard --no-notify` reads the generated sample correctly apart from two punctuation slips.
 
 Not yet verified:
 
 - The interactive path (slurp for the selection, grim for the grab) has not been run by an agent, because it takes over the screen. Esc in slurp makes the script exit at once.
 
-Selection uses slurp and grim, not niri's screenshot UI: niri 26.04 always copies the picture to the clipboard and gives no signal on cancel. The cost is that the screen is not frozen during selection.
+Selection uses slurp and grim, so it runs on any compositor those support. Binding it to a key is up to you: point your compositor's keybind at `shot2text.py`. The screen is not frozen during selection.
 
-Super+O is bound in the chezmoi source (`dot_config/niri/config.kdl`) and applied, but not committed: the bind points at this scratch folder and must move when the project gets its repo. It replaced `toggle-overview`, which is left commented out beside it.
+Containers: the script uses podman if present, else docker. Set `SS_OCR_RUNTIME` to any docker-compatible CLI to override, and `SS_OCR_IMAGE` to use a different image tag (default `ss-ocr`).
 
 ## Files
 
@@ -28,7 +28,7 @@ Super+O is bound in the chezmoi source (`dot_config/niri/config.kdl`) and applie
 ## Build and run
 
 ```sh
-podman build -t screenshot-to-text-poc .
+podman build -t ss-ocr .     # or: docker build -t ss-ocr .
 ./shot2text.py                      # select a region, result goes to the clipboard
 ./shot2text.py --file sample.png    # skip the screenshot
 ./shot2text.py --file sample.png --json   # the model's raw record

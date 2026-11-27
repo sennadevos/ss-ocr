@@ -1,24 +1,39 @@
 #!/usr/bin/env python3
 """Select a region, read it with a local vision model, put the text on the clipboard.
 
-Host side of the PoC, standard library only. Bind it to a key in niri.
+Host side of the PoC, standard library only. Bind it to a key in your compositor.
 """
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-IMAGE = "screenshot-to-text-poc"
+IMAGE = os.environ.get("SS_OCR_IMAGE", "ss-ocr")
+
+
+def runtime() -> str:
+    """Container CLI to use: $SS_OCR_RUNTIME, else podman, else docker.
+
+    Anything with a docker-compatible `run` command works.
+    """
+    wanted = os.environ.get("SS_OCR_RUNTIME")
+    if wanted:
+        return wanted
+    for name in ("podman", "docker"):
+        if shutil.which(name):
+            return name
+    sys.exit("no container runtime found: install podman or docker, or set SS_OCR_RUNTIME")
 
 
 def capture(path: Path) -> bool:
     """Select a region with slurp and grab it with grim. False if cancelled (Esc).
 
-    Not niri's own screenshot UI: that always copies the picture to the clipboard
-    and gives no signal when it is cancelled.
+    Works on any compositor slurp and grim support. Compositor screenshot UIs
+    tend to copy the picture to the clipboard and give no signal on cancel.
     """
     region = subprocess.run(["slurp"], capture_output=True, text=True)
     if region.returncode != 0:
@@ -29,7 +44,7 @@ def capture(path: Path) -> bool:
 
 def infer(path: Path) -> dict:
     out = subprocess.run(
-        ["podman", "run", "--rm", "--network=none", "--security-opt", "label=disable",
+        [runtime(), "run", "--rm", "--network=none", "--security-opt", "label=disable",
          "-v", f"{path}:/shot.png:ro", IMAGE, "/shot.png"],
         check=True, capture_output=True, text=True,
     ).stdout
@@ -78,6 +93,10 @@ def main() -> int:
             return 1  # cancelled, nothing to say
         try:
             record = infer(shot)
+        except FileNotFoundError as e:
+            notify("shot2text failed", f"container runtime not found: {e.filename}")
+            print(f"container runtime not found: {e.filename}", file=sys.stderr)
+            return 2
         except subprocess.CalledProcessError as e:
             notify("shot2text failed", e.stderr[-300:])
             print(e.stderr, file=sys.stderr)
