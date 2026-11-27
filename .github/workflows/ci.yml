@@ -54,14 +54,15 @@ jobs:
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      - name: Unit tests
+      - name: Tests
         run: cargo test --locked
 
       - name: Build
         run: cargo build --release --locked
 
-      - name: Read the sample with the real model
-        run: ./target/release/shot2text --file sample.png --no-clipboard --no-notify | diff tests/golden/sample.txt -
+      # The same test as above, now against the binary that gets released.
+      - name: Read the sample with the release binary
+        run: cargo test --release --locked --test sample
 
       - name: Package
         run: |

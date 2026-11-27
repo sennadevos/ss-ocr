@@ -11,7 +11,7 @@ Proof of concept, Linux only. v0.3.0 is the Rust rewrite with the engine and mod
 Done and verified (x86_64):
 
 - Inference: the Cactus engine (release 4.1.4, the one `cactus-compute` 4.2.7 pins) runs Mirage (51 M parameters, `mirage.cact`, 21.6 MB) in-process on this CPU-only machine. About 1.3 s per screenshot end to end, cold start included.
-- `shot2text --file sample.png --no-clipboard --no-notify` and `--json` give byte-identical output to the old Python and container version. Checked with binaries built on Debian 13 (libc++ 19, which needs the shim below) and Fedora 44 (libc++ 22).
+- `shot2text --file sample.png --no-clipboard --no-notify` and `--json` give byte-identical output to the old Python and container version on the same machine. Across machines the reading differs by a character or two (the CI runner reads `client.rs:42:17` correctly, this laptop reads `client.rs.42:17`). Checked with binaries built on Debian 13 (libc++ 19, which needs the shim below) and Fedora 44 (libc++ 22).
 - Native Wayland clipboard on niri: text set, pasted twice with wl-paste.
 - Unit tests (`cargo test`, 18) and clippy are clean.
 - The same build on Debian 12 (libc++ 14, glibc 2.36), which is what CI and releases use.
@@ -52,7 +52,7 @@ Pushing is the whole process. CI checks every push; a push to `main` that change
 - `src/image.rs`: PNG to RGB.
 - `src/record.rs`: Mirage's record to lines of text and a description.
 - `src/wlclip.rs`: native Wayland clipboard setter.
-- `sample.png`: generated test image. `tests/golden/sample.txt`: what the model must read from it; CI compares.
+- `sample.png`: generated test image. `tests/golden/sample.txt`: what it says. `tests/sample.rs` runs the binary on it and allows a few wrong characters per line, because the model's reading differs slightly between CPUs.
 - `.github/workflows/ci.yml`: checks, and the release on a version bump.
 - `AGENTS.md` (and `CLAUDE.md`, which includes it): how changes travel from a commit to a release.
 
@@ -66,7 +66,7 @@ cargo build --release
 ./target/release/shot2text                      # select a region, result goes to the clipboard
 ./target/release/shot2text --file sample.png    # skip the screenshot
 ./target/release/shot2text --file sample.png --json   # the model's raw record
-cargo test                   # unit tests, no model run or compositor needed
+cargo test                   # unit tests, plus the real model on sample.png; no compositor needed
 ```
 
 On an immutable host with no `cc`, build in a container (the binary runs fine on the host afterwards):

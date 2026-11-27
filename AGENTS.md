@@ -10,7 +10,7 @@ Everything after `git push` is automatic. Do not create tags or releases by hand
 2. **CI runs on every push and pull request** (`.github/workflows/ci.yml`, job `build`), in a Debian 12 container:
    - `scripts/fetch-engine.sh` fetches the pinned engine and weights (cached);
    - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`;
-   - `cargo build --release`, then the real model reads `sample.png` and the output must equal `tests/golden/sample.txt`.
+   - `cargo build --release`, then `tests/sample.rs` again against that release binary: the real model reads `sample.png` and each line must be within a few characters of `tests/golden/sample.txt`.
 3. **A release happens when the version changes.** After a green build on `main`, job `release` reads `version` from `Cargo.toml`. If there is no tag `v<version>` yet, it tags that commit, creates the GitHub release and attaches the binary CI just built and tested, plus its checksum. If the tag exists, nothing happens.
 
 So to release: bump `version` in `Cargo.toml`, run `cargo update --workspace` so `Cargo.lock` follows (CI builds with `--locked`), commit with the subject `Release <version>`, push. That is all.
@@ -31,7 +31,7 @@ The release notes are generated from commit subjects: one bullet per commit sinc
 
 ## Before you push
 
-Run what CI runs; the README has the commands and a container recipe for hosts without a C compiler. If you change what the model outputs on `sample.png` on purpose (new engine or weights pins, different line joining), regenerate `tests/golden/sample.txt` in the same commit and say so in the subject.
+Run what CI runs; the README has the commands and a container recipe for hosts without a C compiler. `tests/golden/sample.txt` is what `sample.png` really says, not what the model happened to output, so it only changes when the image does. The model's reading differs by a character or two between CPUs (this was seen between a laptop and the CI runner), which is why `tests/sample.rs` allows one wrong character in ten per line, at least two. Do not replace it with an exact comparison, and do not widen the tolerance to make a real regression pass.
 
 ## Things that are easy to get wrong
 
