@@ -35,14 +35,30 @@ fn on_path(name: &str) -> bool {
 
 /// A sway on the headless backend, with its own runtime directory. Killed when dropped.
 struct Sway {
-    child: Child,
+    /// `None` for a compositor somebody else started.
+    child: Option<Child>,
     runtime: PathBuf,
     display: String,
+    output: String,
 }
 
 impl Sway {
     /// `None` when there is no sway to start and the tests may be skipped.
     fn start(name: &str, mode: (u32, u32), scale: &str, transform: &str) -> Option<Self> {
+        // `SS_OCR_E2E_COMPOSITOR=runtime-dir:socket:output` runs the tests against a compositor
+        // that is already up and shows the sample on a 900x420 output, instead of starting
+        // sway. That is how the overlay was tried on niri (see docs/overlay-design.md).
+        if let Ok(given) = std::env::var("SS_OCR_E2E_COMPOSITOR") {
+            let mut parts = given.splitn(3, ':').map(str::to_owned);
+            let (runtime, display, output) = (parts.next()?, parts.next()?, parts.next()?);
+            let supported = mode == (LOGICAL.0, LOGICAL.1) && scale == "1" && transform == "normal";
+            return supported.then(|| Self {
+                child: None,
+                runtime: runtime.into(),
+                display,
+                output,
+            });
+        }
         if !on_path("sway") {
             assert!(
                 std::env::var_os("SS_OCR_E2E").is_none(),
@@ -87,9 +103,10 @@ impl Sway {
             .spawn()
             .expect("sway starts");
         let mut sway = Self {
-            child,
+            child: Some(child),
             runtime,
             display: String::new(),
+            output: "HEADLESS-1".into(),
         };
         let started = Instant::now();
         loop {
@@ -101,7 +118,8 @@ impl Sway {
                 sway.display = socket;
                 return Some(sway);
             }
-            assert!(sway.child.try_wait().unwrap().is_none(), "sway exited at once");
+            let running = sway.child.as_mut().is_some_and(|c| c.try_wait().unwrap().is_none());
+            assert!(running, "sway exited at once");
             assert!(started.elapsed() < PATIENCE, "sway did not create a socket");
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -123,7 +141,7 @@ impl Sway {
     fn wait_for_wallpaper(&self) {
         let started = Instant::now();
         loop {
-            let out = self.ss_ocr(&["--output", "HEADLESS-1"]).output().unwrap();
+            let out = self.ss_ocr(&["--output", &self.output]).output().unwrap();
             let verdict = check_sample(&String::from_utf8_lossy(&out.stdout));
             if out.status.success() && verdict.is_ok() {
                 return;
@@ -140,9 +158,11 @@ impl Sway {
 
 impl Drop for Sway {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.runtime);
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&self.runtime);
+        }
     }
 }
 
@@ -221,6 +241,13 @@ impl Mouse {
         self.settle();
     }
 
+    /// Put the pointer in the bottom right corner before anything is captured. A headless
+    /// compositor draws its cursor into the frame itself, so a capture includes it even when
+    /// asked not to; down there it is out of every rectangle the tests select.
+    fn park(&mut self) {
+        self.move_to(LOGICAL.0 - 1, LOGICAL.1 - 1);
+    }
+
     fn button(&mut self, button: u32, state: ButtonState) {
         let time = self.tick();
         self.pointer.button(time, button, state);
@@ -270,7 +297,7 @@ fn drag_selects(name: &str, mode: (u32, u32), scale: &str, transform: &str, from
     };
     sway.wait_for_wallpaper();
     let mut mouse = Mouse::connect(&sway.runtime, &sway.display);
-    mouse.move_to(450, 210);
+    mouse.park();
     let saved = sway.runtime.join("selection.png");
     // sway runs as "nobody" when the tests run as root, and the directory is its own.
     let saved = if std::fs::File::create(&saved).is_ok() {
@@ -380,6 +407,70 @@ fn flipped_180() {
 #[test]
 fn flipped_270_with_fractional_scale() {
     both_selections("f270", (630, 1350), "1.5", "flipped-270");
+}
+
+/// Whatever is on screen: dragging a rectangle must hand the model the very pixels that a
+/// direct capture of that rectangle gives. Needs no wallpaper, so it also runs against a
+/// compositor given through `SS_OCR_E2E_COMPOSITOR`.
+#[test]
+fn a_selection_is_the_same_pixels_as_a_direct_capture() {
+    let Some(sway) = Sway::start("same", (900, 420), "1", "normal") else {
+        return;
+    };
+    if sway.child.is_some() {
+        sway.wait_for_wallpaper();
+    }
+    let file = |part: &str| std::env::temp_dir().join(format!("ss-ocr-e2e-{}-{part}.png", std::process::id()));
+    let (direct, dragged) = (file("direct"), file("dragged"));
+
+    let mut mouse = Mouse::connect(&sway.runtime, &sway.display);
+    mouse.park();
+
+    let out = sway
+        .ss_ocr(&[
+            "--output",
+            &sway.output,
+            "--region",
+            "10,20,590x120",
+            "--save",
+            direct.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let (child, log) = start_overlay(&sway, &["--save", dragged.to_str().unwrap()]);
+    mouse.move_to(10, 20);
+    mouse.button(BTN_LEFT, ButtonState::Pressed);
+    mouse.move_to(300, 300);
+    mouse.move_to(600, 140);
+    mouse.button(BTN_LEFT, ButtonState::Released);
+    let out = child.wait_with_output().unwrap();
+    let log = log.join().unwrap();
+    assert!(out.status.success(), "exit {}\n{log}", out.status);
+
+    let (a, b) = (common::load_rgb(&direct), common::load_rgb(&dragged));
+    let _ = (std::fs::remove_file(&direct), std::fs::remove_file(&dragged));
+    assert_eq!((a.0, a.1), (590, 120), "{log}");
+    assert_eq!((b.0, b.1), (590, 120), "{log}");
+    let differing: Vec<(usize, usize)> = (0..590 * 120)
+        .filter(|i| a.2[i * 3..i * 3 + 3] != b.2[i * 3..i * 3 + 3])
+        .map(|i| (i % 590, i / 590))
+        .collect();
+    let (xs, ys) = (differing.iter().map(|p| p.0), differing.iter().map(|p| p.1));
+    assert!(
+        differing.is_empty(),
+        "the dragged selection and the direct capture differ in {} pixels, within x {:?}..={:?}, y {:?}..={:?}\n{log}",
+        differing.len(),
+        xs.clone().min(),
+        xs.max(),
+        ys.clone().min(),
+        ys.max()
+    );
+    assert!(
+        a.2.iter().any(|v| *v != a.2[0]),
+        "the capture is one flat colour: nothing was on screen"
+    );
 }
 
 #[test]
