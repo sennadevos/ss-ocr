@@ -13,7 +13,7 @@ mod wlclip;
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 use geometry::Rect;
 use record::Record;
@@ -43,13 +43,6 @@ Environment:
   SS_OCR_WEIGHTS      path to a Mirage .cact file to use instead of the built-in one
   SS_OCR_TRACE        set to log what the capture and the overlay do, on stderr
 ";
-
-// Tried only when the compositor has no data-control protocol (GNOME) or the session is X11.
-const CLIPBOARD_FALLBACKS: [&[&str]; 3] = [
-    &["wl-copy"],
-    &["xclip", "-selection", "clipboard"],
-    &["xsel", "--clipboard", "--input"],
-];
 
 #[derive(Default)]
 struct Args {
@@ -135,26 +128,13 @@ fn on_path(name: &str) -> bool {
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
-    use std::io::Write;
     match wlclip::copy(text) {
-        Ok(()) => return true,
-        Err(e) => eprintln!("native clipboard unavailable: {e}"),
-    }
-    for cmd in CLIPBOARD_FALLBACKS {
-        if !on_path(cmd[0]) {
-            continue;
-        }
-        let Ok(mut child) = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).spawn() else {
-            continue;
-        };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        if child.wait().is_ok_and(|s| s.success()) {
-            return true;
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("cannot set the clipboard: {e}");
+            false
         }
     }
-    false
 }
 
 /// The Mirage weights this binary was built with.
@@ -280,10 +260,7 @@ fn run(args: Args) -> ExitCode {
     } else if args.no_clipboard || copy_to_clipboard(&text) {
         notify("Text copied", head(&text, 300));
     } else {
-        notify(
-            "Could not copy text",
-            "No clipboard method worked; the text is on stdout",
-        );
+        notify("Could not copy text", "The compositor refused; the text is on stdout");
         return ExitCode::from(3);
     }
     ExitCode::SUCCESS
