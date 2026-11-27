@@ -4,7 +4,7 @@ Run `shot2text.py` from a key binding, select a region, and a small local vision
 
 ## State (2026-11-27)
 
-Proof of concept. v0.1.0 released; the next step is a plan for making it better.
+Proof of concept. v0.2.0 released (cutting dependencies). The next release is more dependency cutting, possibly a Rust rewrite.
 
 Done and verified:
 
@@ -17,6 +17,8 @@ Not yet verified:
 
 Selection uses slurp and grim, so it runs on any compositor those support. Binding it to a key is up to you: point your compositor's keybind at `shot2text.py`. The screen is not frozen during selection.
 
+Clipboard: on Wayland the script sets the clipboard itself, with no wl-clipboard. `wlclip.py` speaks the Wayland protocol directly (ext-data-control-v1, or the older wlr-data-control) and forks a small background process that serves pastes until something else takes the clipboard. Verified on niri only. Compositors without a data-control protocol (GNOME at the time of writing) and X11 sessions fall back to `wl-copy`, `xclip` or `xsel` if one is installed; those fallbacks are untested. With none available the text is printed to stdout and the script exits with status 3.
+
 Notifications are optional: they use `notify-send` (libnotify) and a running notification daemon when available, and are skipped silently otherwise. The result still goes to the clipboard.
 
 Containers: the script uses podman if present, else docker. It is developed and tested with podman only; docker and kiri should work too but are untested. Set `SS_OCR_RUNTIME` to any docker-compatible CLI to override, and `SS_OCR_IMAGE` to use a different image tag (default `ss-ocr`).
@@ -24,6 +26,7 @@ Containers: the script uses podman if present, else docker. It is developed and 
 ## Files
 
 - `shot2text.py`: host side, standard library only. Triggers the screenshot, runs the container, formats the result, copies and notifies.
+- `wlclip.py`: native Wayland clipboard setter, standard library only.
 - `infer.py` and `Containerfile`: container side. Engine and weights are baked into the image at build time so it runs offline.
 - `sample.png`: generated test image.
 

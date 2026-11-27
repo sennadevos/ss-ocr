@@ -12,6 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import wlclip
+
 IMAGE = os.environ.get("SS_OCR_IMAGE", "ss-ocr")
 
 
@@ -40,6 +42,28 @@ def capture(path: Path) -> bool:
         return False
     subprocess.run(["grim", "-g", region.stdout.strip(), str(path)], check=True)
     return True
+
+
+# Tried only when the compositor has no data-control protocol (GNOME) or the session is X11.
+CLIPBOARD_FALLBACKS = (
+    ["wl-copy"],
+    ["xclip", "-selection", "clipboard"],
+    ["xsel", "--clipboard", "--input"],
+)
+
+
+def copy_to_clipboard(text: str) -> bool:
+    """Native Wayland first, then whichever clipboard tool is installed."""
+    try:
+        wlclip.copy(text)
+        return True
+    except wlclip.Unsupported as e:
+        print(f"native clipboard unavailable: {e}", file=sys.stderr)
+    for cmd in CLIPBOARD_FALLBACKS:
+        if shutil.which(cmd[0]):
+            if subprocess.run(cmd, input=text, text=True, check=False).returncode == 0:
+                return True
+    return False
 
 
 def infer(path: Path) -> dict:
@@ -108,9 +132,13 @@ def main() -> int:
 
     text, description = read_text(record), describe(record)
     print(f"--- text\n{text}\n--- description\n{description}")
-    if text and not args.no_clipboard:
-        subprocess.run(["wl-copy"], input=text, text=True, check=True)
-    notify("Text copied" if text else "No text found", (text or description)[:300])
+    if not text:
+        notify("No text found", description[:300])
+    elif args.no_clipboard or copy_to_clipboard(text):
+        notify("Text copied", text[:300])
+    else:
+        notify("Could not copy text", "No clipboard method worked; the text is on stdout")
+        return 3
     return 0
 
 
