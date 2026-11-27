@@ -13,6 +13,18 @@ pub fn load_png(path: &Path) -> Result<Rgb, String> {
     decode(std::io::BufReader::new(file)).map_err(|e| format!("cannot decode {} as a PNG: {e}", path.display()))
 }
 
+/// Write packed RGB as a PNG file.
+pub fn save_png(path: &Path, image: &Rgb) -> Result<(), String> {
+    let fail = |e: &dyn std::fmt::Display| format!("cannot write {}: {e}", path.display());
+    let file = std::fs::File::create(path).map_err(|e| fail(&e))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
+    encoder.set_color(ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(|e| fail(&e))?;
+    writer.write_image_data(&image.data).map_err(|e| fail(&e))?;
+    writer.finish().map_err(|e| fail(&e))
+}
+
 fn decode(reader: impl BufRead + Seek) -> Result<Rgb, png::DecodingError> {
     let mut decoder = Decoder::new(reader);
     // Palettes and low bit depths become 8-bit gray or RGB; 16-bit samples are cut to 8.

@@ -4,36 +4,44 @@
 //! Bind it to a key in your compositor.
 
 mod engine;
+mod geometry;
 mod image;
 mod record;
+mod select;
+mod wayland;
 mod wlclip;
 
 use std::borrow::Cow;
-use std::fs::DirBuilder;
-use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use geometry::Rect;
 use record::Record;
 use serde::Serialize;
 use serde_json::Value;
 
 const USAGE: &str = "\
-Select a region, read it with a local vision model, put the text on the clipboard.
+Select a region of the screen, read it with a local vision model, put the text on the clipboard.
 
 Usage: ss-ocr [options]
 
+With no options the screen freezes; drag a rectangle with mouse or finger.
+Esc or right click cancels.
+
 Options:
-  --file PATH     use this PNG instead of taking a screenshot
-  --no-clipboard  do not touch the clipboard
-  --no-notify     do not send a notification
-  --json          print the model's raw record
-  -h, --help      show this help
+  --file PATH         read this PNG instead of the screen
+  --output NAME       read an output without asking, e.g. eDP-1
+  --region X,Y,WxH    with --output: only this part, in pixels of that output
+  --outputs           list the outputs and how the compositor captures them
+  --save PATH         also write the image that goes to the model as a PNG
+  --no-clipboard      do not touch the clipboard
+  --no-notify         do not send a notification
+  --json              print the model's raw record
+  -h, --help          show this help
 
 Environment:
-  SS_OCR_WEIGHTS  path to a Mirage .cact file to use instead of the built-in one
+  SS_OCR_WEIGHTS      path to a Mirage .cact file to use instead of the built-in one
+  SS_OCR_TRACE        set to log what the capture and the overlay do, on stderr
 ";
 
 // Tried only when the compositor has no data-control protocol (GNOME) or the session is X11.
@@ -46,6 +54,10 @@ const CLIPBOARD_FALLBACKS: [&[&str]; 3] = [
 #[derive(Default)]
 struct Args {
     file: Option<PathBuf>,
+    output: Option<String>,
+    region: Option<Rect>,
+    outputs: bool,
+    save: Option<PathBuf>,
     no_clipboard: bool,
     no_notify: bool,
     json: bool,
@@ -57,23 +69,57 @@ enum Parsed {
     Bad(String),
 }
 
+/// `X,Y,WxH`, all whole numbers, with a size of at least one pixel.
+fn parse_region(text: &str) -> Option<Rect> {
+    let mut parts = text.splitn(3, ',');
+    let (x, y, size) = (parts.next()?, parts.next()?, parts.next()?);
+    let (w, h) = size.split_once('x')?;
+    let number = |s: &str| s.trim().parse::<i32>().ok();
+    let rect = Rect::new(number(x)?, number(y)?, number(w)?, number(h)?);
+    (rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0).then_some(rect)
+}
+
 fn parse_args(mut argv: impl Iterator<Item = String>) -> Parsed {
     let mut args = Args::default();
     while let Some(arg) = argv.next() {
-        match arg.as_str() {
+        // Options that take a value accept both `--name value` and `--name=value`.
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name.to_owned(), Some(value.to_owned())),
+            _ => (arg.clone(), None),
+        };
+        let value = |argv: &mut dyn Iterator<Item = String>| inline.clone().or_else(|| argv.next());
+        match name.as_str() {
             "-h" | "--help" => return Parsed::Help,
             "--no-clipboard" => args.no_clipboard = true,
             "--no-notify" => args.no_notify = true,
             "--json" => args.json = true,
-            "--file" => match argv.next() {
-                Some(path) => args.file = Some(path.into()),
-                None => return Parsed::Bad("--file needs a path".into()),
-            },
-            _ => match arg.strip_prefix("--file=") {
-                Some(path) => args.file = Some(path.into()),
-                None => return Parsed::Bad(format!("unrecognised argument: {arg}")),
-            },
+            "--outputs" => args.outputs = true,
+            "--file" | "--output" | "--region" | "--save" => {
+                let Some(value) = value(&mut argv) else {
+                    return Parsed::Bad(format!("{name} needs a value"));
+                };
+                match name.as_str() {
+                    "--file" => args.file = Some(value.into()),
+                    "--output" => args.output = Some(value),
+                    "--save" => args.save = Some(value.into()),
+                    _ => match parse_region(&value) {
+                        Some(region) => args.region = Some(region),
+                        None => {
+                            return Parsed::Bad(format!(
+                                "--region wants X,Y,WxH, for example 0,0,640x480; got {value}"
+                            ));
+                        }
+                    },
+                }
+            }
+            _ => return Parsed::Bad(format!("unrecognised argument: {arg}")),
         }
+    }
+    if args.region.is_some() && args.output.is_none() {
+        return Parsed::Bad("--region needs --output".into());
+    }
+    if args.file.is_some() && args.output.is_some() {
+        return Parsed::Bad("--file and --output exclude each other".into());
     }
     Parsed::Run(args)
 }
@@ -86,60 +132,6 @@ fn on_path(name: &str) -> bool {
             std::fs::metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
     })
-}
-
-/// A private directory that is removed again when dropped.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    /// Under `$XDG_RUNTIME_DIR` when set, so screenshots never land on disk proper.
-    fn new() -> io::Result<Self> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos());
-        let path = base.join(format!("ss-ocr-{}-{nanos}", std::process::id()));
-        DirBuilder::new().mode(0o700).create(&path)?;
-        Ok(Self(path))
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Select a region with slurp and grab it with grim. `Ok(false)` if cancelled (Esc).
-///
-/// Works on any compositor slurp and grim support. Compositor screenshot UIs
-/// tend to copy the picture to the clipboard and give no signal on cancel.
-fn capture(path: &Path) -> Result<bool, String> {
-    let run = |name: &str, e: io::Error| match e.kind() {
-        io::ErrorKind::NotFound => format!("{name} not found: install it to take screenshots"),
-        _ => format!("cannot run {name}: {e}"),
-    };
-    let region = Command::new("slurp")
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| run("slurp", e))?;
-    if !region.status.success() {
-        return Ok(false);
-    }
-    let region = String::from_utf8_lossy(&region.stdout).trim().to_owned();
-    let grim = Command::new("grim")
-        .arg("-g")
-        .arg(&region)
-        .arg(path)
-        .status()
-        .map_err(|e| run("grim", e))?;
-    if grim.success() {
-        Ok(true)
-    } else {
-        Err(format!("grim failed: {grim}"))
-    }
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
@@ -168,9 +160,8 @@ fn copy_to_clipboard(text: &str) -> bool {
 /// The Mirage weights this binary was built with.
 static WEIGHTS: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/mirage.cact"));
 
-/// Run the model on a PNG and return its raw JSON record.
-fn infer(path: &Path) -> Result<Value, String> {
-    let rgb = image::load_png(path)?;
+/// Run the model on an image and return its raw JSON record.
+fn infer(rgb: &engine::Rgb) -> Result<Value, String> {
     let weights: Cow<[u8]> = match std::env::var_os("SS_OCR_WEIGHTS").filter(|p| !p.is_empty()) {
         Some(custom) => std::fs::read(&custom)
             .map(Cow::Owned)
@@ -178,7 +169,7 @@ fn infer(path: &Path) -> Result<Value, String> {
         None => Cow::Borrowed(WEIGHTS),
     };
     let mut mirage = engine::Mirage::load(&weights).map_err(|e| e.to_string())?;
-    mirage.describe(&rgb).map_err(|e| e.to_string())
+    mirage.describe(rgb).map_err(|e| e.to_string())
 }
 
 /// The last `n` characters of `s`.
@@ -204,50 +195,74 @@ fn pretty(value: &Value) -> String {
     String::from_utf8(out).expect("serde_json writes UTF-8")
 }
 
+/// `--outputs`: what the compositor reports, and how each capture came back.
+fn list_outputs() -> ExitCode {
+    let reports = match wayland::outputs() {
+        Ok(reports) => reports,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    for r in reports {
+        let (mode, transform) = (format!("{}x{}", r.mode.0, r.mode.1), format!("{:?}", r.transform));
+        match r.frame {
+            Some(f) => println!(
+                "{}: mode {mode}, transform {transform}; frame {}x{} {}{}, upright {}x{}, captured in {} ms",
+                r.name,
+                f.size.0,
+                f.size.1,
+                f.format,
+                if f.y_invert { " bottom-up" } else { "" },
+                f.upright.0,
+                f.upright.1,
+                f.millis
+            ),
+            None => println!("{}: mode {mode}, transform {transform}; capture failed", r.name),
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn run(args: Args) -> ExitCode {
+    if args.outputs {
+        return list_outputs();
+    }
     let notify = |title: &str, body: &str| {
         if !args.no_notify && on_path("notify-send") {
             let _ = Command::new("notify-send").args(["-a", "ss-ocr", title, body]).status();
         }
     };
 
-    // Kept alive until the model has read the file.
-    let mut _tmp = None;
-    let shot = match &args.file {
-        Some(file) => std::fs::canonicalize(file)
-            .or_else(|_| std::path::absolute(file))
-            .unwrap_or_else(|_| file.clone()),
-        None => {
-            let tmp = match TempDir::new() {
-                Ok(tmp) => tmp,
-                Err(e) => {
-                    eprintln!("cannot create a temporary directory: {e}");
-                    return ExitCode::from(2);
-                }
-            };
-            let shot = tmp.0.join("shot.png");
-            _tmp = Some(tmp);
-            match capture(&shot) {
-                Ok(true) => shot,
-                Ok(false) => return ExitCode::from(1), // cancelled, nothing to say
-                Err(e) => {
-                    notify("ss-ocr failed", &e);
-                    eprintln!("{e}");
-                    return ExitCode::from(2);
-                }
-            }
-        }
+    let fail = |message: &str| {
+        notify("ss-ocr failed", tail(message, 300));
+        eprintln!("{message}");
+        ExitCode::from(2)
     };
 
-    let value = match infer(&shot) {
-        Ok(value) => value,
-        Err(message) => {
-            notify("ss-ocr failed", tail(&message, 300));
-            eprintln!("{message}");
-            return ExitCode::from(2);
-        }
+    let image = match (&args.file, &args.output) {
+        (Some(file), _) => image::load_png(file),
+        (None, Some(output)) => wayland::capture_region(output, args.region),
+        (None, None) => match wayland::select() {
+            Ok(Some(image)) => Ok(image),
+            Ok(None) => return ExitCode::from(1), // cancelled, nothing to say
+            Err(e) => Err(e),
+        },
     };
-    drop(_tmp);
+    let image = match image {
+        Ok(image) => image,
+        Err(e) => return fail(&e),
+    };
+    if let Some(path) = &args.save
+        && let Err(e) = image::save_png(path, &image)
+    {
+        return fail(&e);
+    }
+    let value = match infer(&image) {
+        Ok(value) => value,
+        Err(e) => return fail(&e),
+    };
+    drop(image);
 
     if args.json {
         println!("{}", pretty(&value));
@@ -256,11 +271,7 @@ fn run(args: Args) -> ExitCode {
 
     let record = match Record::from_value(value) {
         Ok(record) => record,
-        Err(e) => {
-            notify("ss-ocr failed", &format!("unexpected model output: {e}"));
-            eprintln!("unexpected model output: {e}");
-            return ExitCode::from(2);
-        }
+        Err(e) => return fail(&format!("unexpected model output: {e}")),
     };
     let (text, description) = (record.text(), record.describe());
     println!("--- text\n{text}\n--- description\n{description}");
@@ -339,5 +350,34 @@ mod tests {
         assert!(matches!(parse(&["--help"]), Parsed::Help));
         assert!(matches!(parse(&["--file"]), Parsed::Bad(_)));
         assert!(matches!(parse(&["--nope"]), Parsed::Bad(_)));
+
+        let Parsed::Run(a) = parse(&["--output", "eDP-1", "--region=10,20,300x40", "--save", "/tmp/x.png"]) else {
+            panic!()
+        };
+        assert_eq!(a.output.as_deref(), Some("eDP-1"));
+        assert_eq!(a.region, Some(Rect::new(10, 20, 300, 40)));
+        assert_eq!(a.save.as_deref(), Some(Path::new("/tmp/x.png")));
+        let Parsed::Run(a) = parse(&["--outputs"]) else {
+            panic!()
+        };
+        assert!(a.outputs);
+        assert!(
+            matches!(parse(&["--region", "0,0,10x10"]), Parsed::Bad(_)),
+            "a region needs an output"
+        );
+        assert!(matches!(parse(&["--output", "a", "--file", "b"]), Parsed::Bad(_)));
+        assert!(matches!(
+            parse(&["--output", "a", "--region", "0,0,10"]),
+            Parsed::Bad(_)
+        ));
+    }
+
+    #[test]
+    fn regions() {
+        assert_eq!(parse_region("0,0,640x480"), Some(Rect::new(0, 0, 640, 480)));
+        assert_eq!(parse_region("12, 34, 5x6"), Some(Rect::new(12, 34, 5, 6)));
+        for bad in ["", "1,2,3", "1,2,0x5", "-1,2,3x4", "1,2,3x", "a,b,cxd", "1,2,3x4,5"] {
+            assert_eq!(parse_region(bad), None, "{bad}");
+        }
     }
 }
