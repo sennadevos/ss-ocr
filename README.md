@@ -6,7 +6,7 @@ It is one compiled binary (about 23 MB, of which 21.6 MB is the model). The infe
 
 ## State (2026-11-27)
 
-Proof of concept, Linux only. v0.2.0 (Python host plus a container) is released. This branch is the Rust rewrite and is unreleased, version `0.3.0-dev`.
+Proof of concept, Linux only. v0.3.0 is the Rust rewrite with the engine and model built in; its release carries a linux-x86_64 binary. v0.2.0 was the Python host plus a container.
 
 Done and verified (x86_64):
 

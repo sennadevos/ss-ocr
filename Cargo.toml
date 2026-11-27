@@ -1,6 +1,6 @@
 [package]
 name = "ss-ocr"
-version = "0.3.0-dev"
+version = "0.3.0"
 edition = "2024"
 description = "Select a screen region, read it with a local vision model, copy the text"
 
