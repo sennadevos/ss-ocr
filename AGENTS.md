@@ -2,6 +2,10 @@
 
 Read `README.md` first for what the project is, its state and how to build it. This file is about how changes travel from a commit to a release. `CLAUDE.md` only includes this file.
 
+## Scope
+
+Linux and Wayland only. No Windows, no macOS, no X11, now or later: do not add code, fallbacks, build targets or abstractions for them. Within that, the target is every Wayland compositor that lets a client read the screen, not just the one the author uses. A compositor is called supported only once someone has run it there; the README keeps the per-compositor status.
+
 ## The cadence
 
 Everything after `git push` is automatic. Do not create tags or releases by hand, and do not upload binaries.

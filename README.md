@@ -6,7 +6,7 @@ It is one compiled binary (about 23 MB, of which 21.6 MB is the model). The infe
 
 ## State (2026-11-27)
 
-Proof of concept, Linux only. v0.3.0 is the Rust rewrite with the engine and model built in; its release carries a linux-x86_64 binary. v0.2.0 was the Python host plus a container.
+Proof of concept. Linux and Wayland only, by intent: no Windows, macOS or X11 support is planned. v0.3.0 is the Rust rewrite with the engine and model built in; its release carries a linux-x86_64 binary. v0.2.0 was the Python host plus a container.
 
 Done and verified (x86_64):
 
@@ -84,7 +84,7 @@ podman run --rm -v "$PWD:/work:Z" -v cargo-registry:/usr/local/cargo/registry -w
 
 ## Next release
 
-- Replace grim and slurp with a built-in capture and selection overlay that freezes the screen. Design and plan: `docs/overlay-design.md` (proposed, not started).
+- Replace grim and slurp with a built-in capture and selection overlay that freezes the screen. Design and plan: `docs/overlay-design.md`, look: `docs/overlay-mockup.html` (proposed, not started).
 - Rename the binary from `shot2text` to `ss-ocr` (binary name in `Cargo.toml`, release asset name in `.github/workflows/ci.yml`, notification app name, temp directory prefix, usage text, `AGENTS.md`, this README).
 
 ## Ideas
