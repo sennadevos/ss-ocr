@@ -23,7 +23,7 @@ use serde_json::Value;
 const USAGE: &str = "\
 Select a region, read it with a local vision model, put the text on the clipboard.
 
-Usage: shot2text [options]
+Usage: ss-ocr [options]
 
 Options:
   --file PATH     use this PNG instead of taking a screenshot
@@ -100,7 +100,7 @@ impl TempDir {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
-        let path = base.join(format!("shot2text-{}-{nanos}", std::process::id()));
+        let path = base.join(format!("ss-ocr-{}-{nanos}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&path)?;
         Ok(Self(path))
     }
@@ -207,9 +207,7 @@ fn pretty(value: &Value) -> String {
 fn run(args: Args) -> ExitCode {
     let notify = |title: &str, body: &str| {
         if !args.no_notify && on_path("notify-send") {
-            let _ = Command::new("notify-send")
-                .args(["-a", "shot2text", title, body])
-                .status();
+            let _ = Command::new("notify-send").args(["-a", "ss-ocr", title, body]).status();
         }
     };
 
@@ -233,7 +231,7 @@ fn run(args: Args) -> ExitCode {
                 Ok(true) => shot,
                 Ok(false) => return ExitCode::from(1), // cancelled, nothing to say
                 Err(e) => {
-                    notify("shot2text failed", &e);
+                    notify("ss-ocr failed", &e);
                     eprintln!("{e}");
                     return ExitCode::from(2);
                 }
@@ -244,7 +242,7 @@ fn run(args: Args) -> ExitCode {
     let value = match infer(&shot) {
         Ok(value) => value,
         Err(message) => {
-            notify("shot2text failed", tail(&message, 300));
+            notify("ss-ocr failed", tail(&message, 300));
             eprintln!("{message}");
             return ExitCode::from(2);
         }
@@ -259,7 +257,7 @@ fn run(args: Args) -> ExitCode {
     let record = match Record::from_value(value) {
         Ok(record) => record,
         Err(e) => {
-            notify("shot2text failed", &format!("unexpected model output: {e}"));
+            notify("ss-ocr failed", &format!("unexpected model output: {e}"));
             eprintln!("unexpected model output: {e}");
             return ExitCode::from(2);
         }
@@ -292,7 +290,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Parsed::Bad(message) => {
-            eprintln!("shot2text: {message}\n\n{USAGE}");
+            eprintln!("ss-ocr: {message}\n\n{USAGE}");
             ExitCode::from(2)
         }
     }

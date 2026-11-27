@@ -40,7 +40,7 @@ fn distance_counts_edits() {
 #[test]
 fn reads_the_sample() {
     let root = env!("CARGO_MANIFEST_DIR");
-    let out = Command::new(env!("CARGO_BIN_EXE_shot2text"))
+    let out = Command::new(env!("CARGO_BIN_EXE_ss-ocr"))
         .args(["--file", &format!("{root}/sample.png"), "--no-clipboard", "--no-notify"])
         .output()
         .expect("the binary runs");

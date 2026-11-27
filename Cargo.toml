@@ -5,7 +5,7 @@ edition = "2024"
 description = "Select a screen region, read it with a local vision model, copy the text"
 
 [[bin]]
-name = "shot2text"
+name = "ss-ocr"
 path = "src/main.rs"
 
 [dependencies]

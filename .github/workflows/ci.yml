@@ -67,8 +67,8 @@ jobs:
       - name: Package
         run: |
           mkdir dist
-          cp target/release/shot2text dist/shot2text-linux-x86_64
-          cd dist && sha256sum shot2text-linux-x86_64 > shot2text-linux-x86_64.sha256
+          cp target/release/ss-ocr dist/ss-ocr-linux-x86_64
+          cd dist && sha256sum ss-ocr-linux-x86_64 > ss-ocr-linux-x86_64.sha256
 
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -121,6 +121,6 @@ jobs:
             echo
             echo "The attached binary is x86_64 Linux and needs glibc 2.36 or newer."
           } >> notes.md
-          chmod +x dist/shot2text-linux-x86_64
+          chmod +x dist/ss-ocr-linux-x86_64
           gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md \
-            dist/shot2text-linux-x86_64 dist/shot2text-linux-x86_64.sha256
+            dist/ss-ocr-linux-x86_64 dist/ss-ocr-linux-x86_64.sha256
