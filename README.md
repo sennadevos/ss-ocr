@@ -75,6 +75,10 @@ podman run --rm -v "$PWD:/work:Z" -v cargo-registry:/usr/local/cargo/registry -w
 - Mirage returns one JSON record: scene, objects with boxes and masks, text lines with boxes and scores, relations, and a reasoning trace. The engine also takes options for sections, fields, a confidence threshold and a form for structured answers (`cactus_describe`'s options argument; we pass `{}`). Its text reader is Latin script only.
 - LFM2.5-VL (450M, 1.6B) is the other candidate, for free-form descriptions and questions about the image. Not tried. Cactus's `cactus-engine` package for it ships wheels for arm64 only; whether the same `libcactus.a` runs it is unchecked.
 
+## Next release
+
+- Rename the binary from `shot2text` to `ss-ocr` (binary name in `Cargo.toml`, release asset name, notification app name, temp directory prefix, usage text, this README).
+
 ## Ideas
 
 - Keep the model loaded in a small daemon; loading the weights per keypress is probably most of the 1.3 s (not measured separately).
