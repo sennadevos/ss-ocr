@@ -4,7 +4,9 @@ Read `README.md` first for what the project is, its state and how to build it. T
 
 ## Scope
 
-Linux and Wayland only. No Windows, no macOS, no X11, now or later: do not add code, fallbacks, build targets or abstractions for them. Within that, the target is every Wayland compositor that lets a client read the screen, not just the one the author uses. A compositor is called supported only once someone has run it there; the README keeps the per-compositor status.
+Linux and Wayland only. No Windows, no macOS, no X11, now or later: do not add code, fallbacks, build targets or abstractions for them. The compositors in scope are Hyprland, niri and sway, which share the protocols the overlay is built on (`wlr-layer-shell`, `wlr-screencopy`, `viewporter`). Others are out of scope until the owner says otherwise; KDE and GNOME would need a different capture path. A compositor is called tested only once someone has run it there; the README keeps the per-compositor status.
+
+The overlay takes over every screen and the keyboard. Never run `ss-ocr` without arguments on the owner's session unless told to. `--outputs`, `--output` and `--file` show nothing and are fine; `--output` reads real screen contents, so do not print or keep what it returns. Test the overlay on a headless sway, which is what `tests/overlay.rs` does.
 
 ## The cadence
 
@@ -13,7 +15,7 @@ Everything after `git push` is automatic. Do not create tags or releases by hand
 1. **Change and push.** Commit to `main`, or to a branch if you want CI's verdict before it lands. `main` is not protected yet; protection (CI must pass, changes through pull requests) comes when the repo goes public. Until then, a red run on `main` is yours to fix straight away.
 2. **CI runs on every push and pull request** (`.github/workflows/ci.yml`, job `build`), in a Debian 12 container:
    - `scripts/fetch-engine.sh` fetches the pinned engine and weights (cached);
-   - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`;
+   - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, which includes `tests/overlay.rs`: the real overlay on a headless sway, driven by a virtual pointer;
    - `cargo build --release`, then `tests/sample.rs` again against that release binary: the real model reads `sample.png` and each line must be within a few characters of `tests/golden/sample.txt`.
 3. **A release happens when the version changes.** After a green build on `main`, job `release` reads `version` from `Cargo.toml`. If there is no tag `v<version>` yet, it tags that commit, creates the GitHub release and attaches the binary CI just built and tested, plus its checksum. If the tag exists, nothing happens.
 

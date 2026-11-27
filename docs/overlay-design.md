@@ -1,6 +1,31 @@
 # Built-in capture and selection overlay
 
-Status: proposed on 2026-11-27, revised the same day for "every Wayland compositor, every output". Not implemented. Open decisions are at the end. The look is in `docs/overlay-mockup.html` (open it in a browser; the top frame is interactive).
+Status: built and released in 0.4.0 (2026-11-27), for Hyprland, niri and sway only. The rest of this file is the proposal as it was written, for every Wayland compositor; "As built" below says what was done, what was dropped and what was found. The look is in `docs/overlay-mockup.html` (open it in a browser; the top frame is interactive).
+
+## As built
+
+Decided by the owner: Hyprland, niri and sway only. So there is one capture backend, `wlr-screencopy`, and one kind of surface, layer-shell. The `ext-image-copy-capture` backend, the portal path for KDE and GNOME, the fullscreen-window fallback and phase 7 were not built. The `wayland-client` crates were used; a selection stays on one output; the binary was renamed.
+
+What matches the proposal: the flow, drawing with one-pixel subsurfaces only, the look, the coordinate handling, pointer, touch, Esc and right click, the non-interactive capture, the split into pure modules and Wayland code.
+
+What differs:
+
+- All Wayland code is in one file, `src/wayland.rs`, not a directory.
+- `--region` is in the output's pixels, not logical coordinates. That needs no extra protocol and is exact.
+- `--outputs` was added. It answers the spike's questions without reading a pixel.
+- Without `wp_cursor_shape` the cursor is left as it is; hiding it and using the guides was not built, since all three compositors have the protocol in current versions (sway 1.7 in CI does not, and works).
+- The tests compare pixels, not text: a selection must equal the sample, or a direct capture of the same rectangle. What the model makes of a crop is tested once, separately.
+
+What was found:
+
+- **niri** (real session, four outputs): frames are XRGB8888, the rotated output's frame is in panel orientation with transform 270, and all four are captured in about 45 ms together. No per-output staggering is needed.
+- **Transforms**: a frame is the upright picture with the output's transform applied, on sway and on niri alike, so showing it back takes `set_buffer_transform` with the same value and cropping takes the inverse. The mapping in `src/geometry.rs` is checked on sway for all eight values. sway's own config counts the other way round (its "90" is the protocol's 270); only the protocol's value matters. niri's nested output reports flipped-180 and is handled by the same code.
+- **Software cursors**: a headless compositor draws its cursor into the frame, so the capture contains it even when asked to leave it out. The tests park the pointer in a corner.
+- **sway refuses to run as root**, which is what a CI container is. The tests start it as "nobody".
+- **Tight selections read badly.** Mirage returns a wide, short crop of a line or two as overlapping fragments, at any resolution. A margin around the crop fixes it; see `pad_for_model` in `src/image.rs` and the README. This was not in the proposal and is the main thing learned.
+- **Capture must be awaited.** The frame is only filled once the compositor says ready; reading it earlier gives black. Obvious in hindsight, and the reason the first end-to-end runs saw nothing.
+
+Tested: sway 1.7 in CI on every push; niri 26.04 nested in a headless sway in a container, by hand; capture only on the real niri session. Not run: Hyprland, and the overlay on a real multi-output session.
 
 ## Goal
 
