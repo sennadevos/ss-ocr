@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ss-ocr selection overlay</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font-family: var(--font-sans, system-ui, sans-serif); color: var(--foreground, CanvasText); font-size: 14px; line-height: 1.45; }
+  h2 { font-size: 15px; margin: 22px 0 6px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  p { margin: 0 0 10px; color: var(--muted-foreground, GrayText); }
+  .screen { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; border: 1px solid var(--border, GrayText); background: #11111b; touch-action: none; user-select: none; }
+  .screen.live { cursor: crosshair; }
+  .desk { position: absolute; left: 0; top: 0; width: 704px; height: 396px; transform-origin: 0 0; }
+  /* the pretend screenshot */
+  .wall { position: absolute; inset: 0; background: linear-gradient(135deg, #2b3a67 0%, #5b4b8a 55%, #b0577f 100%); }
+  .win { position: absolute; border-radius: 6px; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35); font-size: 11px; line-height: 17px; }
+  .win .bar { height: 18px; display: flex; align-items: center; gap: 5px; padding: 0 8px; font-size: 10px; }
+  .win .bar i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .45; }
+  .term { left: 28px; top: 34px; width: 372px; height: 214px; background: #1e1e2e; color: #cdd6f4; font-family: var(--font-mono, ui-monospace, monospace); }
+  .term .bar { background: #181825; color: #9399b2; }
+  .term pre { margin: 0; padding: 8px 12px; font: inherit; white-space: pre; }
+  .term .e { color: #f38ba8; } .term .d { color: #7f849c; } .term .g { color: #a6e3a1; }
+  .doc { left: 372px; top: 132px; width: 300px; height: 226px; background: #fafafa; color: #1f2328; }
+  .doc .bar { background: #e9e9ee; color: #57606a; }
+  .doc .body { padding: 10px 14px; }
+  .doc b { display: block; font-size: 13px; margin-bottom: 4px; }
+  .doc .btn { display: inline-block; margin-top: 8px; padding: 3px 14px; background: #a6e3a1; color: #11111b; border-radius: 3px; }
+  /* the overlay: nothing but rectangles */
+  .ov { position: absolute; inset: 0; }
+  .ov > div { position: absolute; display: none; }
+  .dim { background: #000; }
+  .guide { background: rgba(255,255,255,.4); }
+  .ring-o { border: 1px solid rgba(0,0,0,.75); box-sizing: border-box; }
+  .ring-i { border: 1px solid #fff; box-sizing: border-box; }
+  .corner { width: 14px; height: 14px; box-sizing: border-box; border: 0 solid #fff; filter: drop-shadow(0 0 0 #000) drop-shadow(0 0 1px rgba(0,0,0,.9)); }
+  .toast { position: absolute; right: 12px; top: 12px; width: 190px; padding: 8px 10px; border-radius: 6px; background: rgba(24,24,37,.96); color: #cdd6f4; font-size: 11px; line-height: 15px; box-shadow: 0 4px 14px rgba(0,0,0,.4); display: none; }
+  .toast b { display: block; color: #fff; }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .row figure { margin: 0; }
+  .row figcaption { margin-top: 5px; font-size: 12px; color: var(--muted-foreground, GrayText); }
+  .row figcaption b { color: var(--foreground, CanvasText); font-weight: 600; }
+  .outs { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; align-items: end; }
+  .status { font-size: 12px; min-height: 18px; margin-top: 6px; color: var(--muted-foreground, GrayText); }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  td { padding: 5px 8px 5px 0; border-top: 1px solid var(--border, GrayText); vertical-align: top; }
+  td:first-child { white-space: nowrap; font-weight: 600; width: 1%; padding-right: 14px; }
+  .sw { display: inline-block; width: 26px; height: 12px; vertical-align: -2px; margin-right: 6px; border-radius: 2px; background: linear-gradient(90deg, #1e1e2e 50%, #fafafa 50%); position: relative; overflow: hidden; }
+  .sw::after { content: ""; position: absolute; inset: 0; }
+  .sw.d35::after { background: rgba(0,0,0,.35); } .sw.d55::after { background: rgba(0,0,0,.55); }
+  .sw.line::after { inset: 4px 0; border-top: 1px solid rgba(0,0,0,.75); border-bottom: 1px solid rgba(0,0,0,.75); background: #fff; }
+  @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<h2>Try it</h2>
+<p>Drag on the frozen screen. Esc or right click cancels. Releasing removes the overlay at once; the notification is where the read text would show up.</p>
+<div class="screen live" id="live"></div>
+<div class="status" id="status">Idle: the screen is frozen and lightly dimmed, guides follow the pointer.</div>
+
+<h2>The three states</h2>
+<div class="row">
+  <figure><div class="screen" data-state="idle" data-ptr="430,150"></div><figcaption><b>1. Triggered.</b> Frozen, dimmed 35%, crosshair cursor, hairline guides through the pointer.</figcaption></figure>
+  <figure><div class="screen" data-state="drag" data-rect="38,58,300,74"></div><figcaption><b>2. Dragging.</b> The selection shows the screenshot untouched; the rest dims to 55%.</figcaption></figure>
+  <figure><div class="screen" data-state="drag" data-rect="380,150,150,60"></div><figcaption><b>On a light window.</b> The white line has a black line around it, so it reads on any background.</figcaption></figure>
+</div>
+
+<h2>All outputs</h2>
+<p>Every output freezes and dims together. The selection lives on the output where the drag started; the others stay dimmed, without guides.</p>
+<div class="outs">
+  <div class="screen" data-state="drag" data-rect="38,58,300,74"></div>
+  <div class="screen" data-state="other"></div>
+  <div class="screen" data-state="other"></div>
+</div>
+
+<h2>Parts</h2>
+<table>
+  <tr><td><span class="sw d35"></span>Idle dim</td><td>Black at 35% over the whole output. Says "you are in selection mode" without hiding what you are aiming at.</td></tr>
+  <tr><td><span class="sw d55"></span>Drag dim</td><td>Black at 55% in four rectangles around the selection, so the selection is the only thing at full brightness.</td></tr>
+  <tr><td><span class="sw line"></span>Outline</td><td>1 px white, with 1 px black at 75% just outside it. Sits outside the selection, so the pixels you see inside are exactly the pixels that get read.</td></tr>
+  <tr><td>Corners</td><td>14 px brackets, 3 px thick, white. They keep a small selection findable.</td></tr>
+  <tr><td>Guides</td><td>1 px white at 40%, full width and height through the pointer, only before the drag and only on the output under the pointer. Not shown for touch.</td></tr>
+  <tr><td>Cursor</td><td>Crosshair, where the compositor supports setting it by name.</td></tr>
+  <tr><td>Not there</td><td>No size label, no hint text, no rounded corners, no animation: the overlay has no font or renderer. Every part above is a flat rectangle the compositor stretches.</td></tr>
+</table>
+
+<script>
+const DESK = `
+  <div class="wall"></div>
+  <div class="win term"><div class="bar"><i></i><i></i><i></i> ~/project</div><pre><span class="d">$ cargo run</span>
+<span class="e">Error: connection refused (os error 111)</span>
+  at src/net/client.rs:42:17
+Retrying in 5 seconds...
+<span class="d">Tip: check that the server is running</span>
+<span class="d">     on port 8080</span>
+<span class="g">$</span> _</pre></div>
+  <div class="win doc"><div class="bar"><i></i><i></i><i></i> Release notes</div><div class="body"><b>What changed</b>One binary, the engine and the model built in. No Python, no container and no network at run time.<br><span class="btn">Retry</span></div></div>
+  <div class="ov">
+    <div class="dim"></div><div class="dim"></div><div class="dim"></div><div class="dim"></div>
+    <div class="guide"></div><div class="guide"></div>
+    <div class="ring-o"></div><div class="ring-i"></div>
+    <div class="corner"></div><div class="corner"></div><div class="corner"></div><div class="corner"></div>
+  </div>
+  <div class="toast"><b>Text copied</b>Error: connection refused (os error 111) at src/net/client.rs:42:17</div>`;
+const W = 704, H = 396;
+
+function build(screen) {
+  const desk = document.createElement('div');
+  desk.className = 'desk';
+  desk.innerHTML = DESK;
+  screen.appendChild(desk);
+  const fit = () => { desk.style.transform = `scale(${screen.clientWidth / W})`; };
+  new ResizeObserver(fit).observe(screen); fit();
+  return desk;
+}
+function box(el, x, y, w, h) { Object.assign(el.style, { display: w > 0 && h > 0 ? 'block' : 'none', left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }); }
+function hide(els) { els.forEach(e => e.style.display = 'none'); }
+
+// state: 'live' (no overlay) | 'other' | 'idle' (ptr optional) | 'drag' (rect)
+function paint(desk, state, arg) {
+  const ov = desk.querySelector('.ov');
+  const dims = [...ov.querySelectorAll('.dim')], guides = [...ov.querySelectorAll('.guide')];
+  const ro = ov.querySelector('.ring-o'), ri = ov.querySelector('.ring-i'), cs = [...ov.querySelectorAll('.corner')];
+  hide([...dims, ...guides, ro, ri, ...cs]);
+  if (state === 'live') return;
+  if (state !== 'drag') {
+    dims[0].style.opacity = state === 'other' ? .55 : .35;
+    box(dims[0], 0, 0, W, H);
+    if (state === 'idle' && arg) { box(guides[0], 0, arg[1], W, 1); box(guides[1], arg[0], 0, 1, H); }
+    return;
+  }
+  const [x, y, w, h] = arg;
+  dims.forEach(d => d.style.opacity = .55);
+  box(dims[0], 0, 0, W, y); box(dims[1], 0, y + h, W, H - y - h);
+  box(dims[2], 0, y, x, h); box(dims[3], x + w, y, W - x - w, h);
+  box(ro, x - 2, y - 2, w + 4, h + 4); box(ri, x - 1, y - 1, w + 2, h + 2);
+  const t = 3, o = 3;
+  const put = (c, cx, cy, bw) => { box(c, cx, cy, 14, 14); c.style.borderWidth = bw; };
+  put(cs[0], x - o, y - o, `${t}px 0 0 ${t}px`); put(cs[1], x + w + o - 14, y - o, `${t}px ${t}px 0 0`);
+  put(cs[2], x - o, y + h + o - 14, `0 0 ${t}px ${t}px`); put(cs[3], x + w + o - 14, y + h + o - 14, `0 ${t}px ${t}px 0`);
+}
+
+document.querySelectorAll('.screen[data-state]').forEach(s => {
+  const d = build(s), nums = v => v ? v.split(',').map(Number) : null;
+  paint(d, s.dataset.state, nums(s.dataset.rect) || nums(s.dataset.ptr));
+});
+
+// the interactive one
+const live = document.getElementById('live'), status = document.getElementById('status');
+const desk = build(live), toast = desk.querySelector('.toast');
+let start = null, timer = null, mode = 'idle';
+const at = e => { const r = live.getBoundingClientRect(), k = W / r.width; return [Math.max(0, Math.min(W, (e.clientX - r.left) * k)), Math.max(0, Math.min(H, (e.clientY - r.top) * k))]; };
+const rectOf = (a, b) => [Math.round(Math.min(a[0], b[0])), Math.round(Math.min(a[1], b[1])), Math.round(Math.abs(a[0] - b[0])), Math.round(Math.abs(a[1] - b[1]))];
+function idle(ptr) { mode = 'idle'; start = null; toast.style.display = 'none'; live.classList.add('live'); paint(desk, 'idle', ptr); status.textContent = 'Idle: the screen is frozen and lightly dimmed, guides follow the pointer.'; }
+function leave(text, showToast) { mode = 'gone'; start = null; live.classList.remove('live'); paint(desk, 'live'); toast.style.display = showToast ? 'block' : 'none'; status.textContent = text; clearTimeout(timer); timer = setTimeout(() => idle(null), 2200); }
+live.addEventListener('pointerdown', e => {
+  if (mode === 'gone') return;
+  if (e.button === 2) { leave('Cancelled: the overlay is gone, nothing was read.', false); return; }
+  if (e.button !== 0) return;
+  live.setPointerCapture(e.pointerId); start = at(e); mode = 'drag'; paint(desk, 'drag', rectOf(start, start));
+  status.textContent = 'Dragging: release to read the selection.';
+});
+live.addEventListener('pointermove', e => {
+  if (mode === 'drag') paint(desk, 'drag', rectOf(start, at(e)));
+  else if (mode === 'idle') paint(desk, 'idle', e.pointerType === 'touch' ? null : at(e).map(Math.round));
+});
+live.addEventListener('pointerup', e => {
+  if (mode !== 'drag') return;
+  const r = rectOf(start, at(e));
+  if (r[2] < 4 || r[3] < 4) leave('A click without a drag counts as cancel.', false);
+  else leave(`Released: ${r[2]} × ${r[3]} px go to the model, the screen is live again.`, true);
+});
+live.addEventListener('pointerleave', () => { if (mode === 'idle') paint(desk, 'idle', null); });
+live.addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => { if (e.key === 'Escape' && mode !== 'gone') leave('Cancelled with Esc: the overlay is gone, nothing was read.', false); });
+idle(null);
+</script>
+</body>
+</html>
