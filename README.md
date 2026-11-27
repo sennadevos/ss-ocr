@@ -14,6 +14,7 @@ Done and verified (x86_64):
 - `shot2text --file sample.png --no-clipboard --no-notify` and `--json` give byte-identical output to the old Python and container version. Checked with binaries built on Debian 13 (libc++ 19, which needs the shim below) and Fedora 44 (libc++ 22).
 - Native Wayland clipboard on niri: text set, pasted twice with wl-paste.
 - Unit tests (`cargo test`, 18) and clippy are clean.
+- The same build on Debian 12 (libc++ 14, glibc 2.36), which is what CI and releases use.
 
 Not verified:
 
@@ -37,6 +38,10 @@ Notifications are optional: they use `notify-send` (libnotify) and a running not
 
 Exit codes: 0 done, 1 selection cancelled, 2 failure (screenshot, image, model), 3 no clipboard method worked.
 
+## Releases and CI
+
+Pushing is the whole process. CI checks every push; a push to `main` that changes `version` in `Cargo.toml` is tagged and released automatically, with the binary attached and notes generated from the commit subjects. `AGENTS.md` describes the cadence and how to write those subjects.
+
 ## Files
 
 - `Cargo.toml`, `Cargo.lock`: one crate, binary `shot2text`. Dependencies: `rustix` (sockets with fd passing), `serde`, `serde_json` (with `preserve_order`: the scene description follows the model's key order), `png`; `cc` at build time.
@@ -47,7 +52,9 @@ Exit codes: 0 done, 1 selection cancelled, 2 failure (screenshot, image, model),
 - `src/image.rs`: PNG to RGB.
 - `src/record.rs`: Mirage's record to lines of text and a description.
 - `src/wlclip.rs`: native Wayland clipboard setter.
-- `sample.png`: generated test image.
+- `sample.png`: generated test image. `tests/golden/sample.txt`: what the model must read from it; CI compares.
+- `.github/workflows/ci.yml`: checks, and the release on a version bump.
+- `AGENTS.md` (and `CLAUDE.md`, which includes it): how changes travel from a commit to a release.
 
 ## Build and run
 
@@ -77,7 +84,7 @@ podman run --rm -v "$PWD:/work:Z" -v cargo-registry:/usr/local/cargo/registry -w
 
 ## Next release
 
-- Rename the binary from `shot2text` to `ss-ocr` (binary name in `Cargo.toml`, release asset name, notification app name, temp directory prefix, usage text, this README).
+- Rename the binary from `shot2text` to `ss-ocr` (binary name in `Cargo.toml`, release asset name in `.github/workflows/ci.yml`, notification app name, temp directory prefix, usage text, `AGENTS.md`, this README).
 
 ## Ideas
 
