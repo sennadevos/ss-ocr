@@ -84,7 +84,7 @@ def main() -> int:
     args = ap.parse_args()
 
     def notify(title: str, body: str = "") -> None:
-        if not args.no_notify:
+        if not args.no_notify and shutil.which("notify-send"):
             subprocess.run(["notify-send", "-a", "shot2text", title, body], check=False)
 
     with tempfile.TemporaryDirectory(dir=os.environ.get("XDG_RUNTIME_DIR")) as tmp:
