@@ -17,7 +17,7 @@ Not yet verified:
 
 Selection uses slurp and grim, so it runs on any compositor those support. Binding it to a key is up to you: point your compositor's keybind at `shot2text.py`. The screen is not frozen during selection.
 
-Containers: the script uses podman if present, else docker. Set `SS_OCR_RUNTIME` to any docker-compatible CLI to override, and `SS_OCR_IMAGE` to use a different image tag (default `ss-ocr`).
+Containers: the script uses podman if present, else docker. It is developed and tested with podman only; docker and kiri should work too but are untested. Set `SS_OCR_RUNTIME` to any docker-compatible CLI to override, and `SS_OCR_IMAGE` to use a different image tag (default `ss-ocr`).
 
 ## Files
 
