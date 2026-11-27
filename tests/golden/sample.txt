@@ -1,0 +1,8 @@
+--- text
+Error: connection refused (os error 111
+at src/net/client.rs.42:17
+Retrying in 5 seconds...
+Tip: check that the server is running on port 8080
+Retry
+--- description
+background: dark blue, style: screenshot; objects: text, interface, button
