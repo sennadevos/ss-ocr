@@ -23,12 +23,26 @@ fn decode(reader: impl BufRead + Seek) -> Result<Rgb, png::DecodingError> {
     let pixels = &buffer[..frame.buffer_size()];
     let data = match frame.color_type {
         ColorType::Rgb => pixels.to_vec(),
-        ColorType::Rgba => pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect(),
+        ColorType::Rgba => pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect(),
         ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g]).collect(),
-        ColorType::GrayscaleAlpha => pixels.as_chunks::<2>().0.iter().flat_map(|p| [p[0], p[0], p[0]]).collect(),
+        ColorType::GrayscaleAlpha => pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0]])
+            .collect(),
         ColorType::Indexed => unreachable!("EXPAND turns palettes into RGB or RGBA"),
     };
-    Ok(Rgb { width: frame.width, height: frame.height, data })
+    Ok(Rgb {
+        width: frame.width,
+        height: frame.height,
+        data,
+    })
 }
 
 #[cfg(test)]
@@ -56,7 +70,13 @@ mod tests {
 
     #[test]
     fn alpha_is_dropped_not_blended() {
-        let png = encode(ColorType::Rgba, BitDepth::Eight, 2, 1, &[10, 20, 30, 0, 40, 50, 60, 255]);
+        let png = encode(
+            ColorType::Rgba,
+            BitDepth::Eight,
+            2,
+            1,
+            &[10, 20, 30, 0, 40, 50, 60, 255],
+        );
         assert_eq!(decode(Cursor::new(png)).unwrap().data, [10, 20, 30, 40, 50, 60]);
     }
 
@@ -70,7 +90,13 @@ mod tests {
 
     #[test]
     fn sixteen_bit_keeps_the_high_byte() {
-        let png = encode(ColorType::Rgb, BitDepth::Sixteen, 1, 1, &[0xAB, 0xCD, 0x12, 0x34, 0xFF, 0x00]);
+        let png = encode(
+            ColorType::Rgb,
+            BitDepth::Sixteen,
+            1,
+            1,
+            &[0xAB, 0xCD, 0x12, 0x34, 0xFF, 0x00],
+        );
         assert_eq!(decode(Cursor::new(png)).unwrap().data, [0xAB, 0x12, 0xFF]);
     }
 

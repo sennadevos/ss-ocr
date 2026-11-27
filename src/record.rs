@@ -76,9 +76,17 @@ impl Record {
                 names.push(&o.name);
             }
         }
-        let objects = if names.is_empty() { String::new() } else { format!("objects: {}", names.join(", ")) };
+        let objects = if names.is_empty() {
+            String::new()
+        } else {
+            format!("objects: {}", names.join(", "))
+        };
 
-        [scene, objects].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("; ")
+        [scene, objects]
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 }
 
@@ -122,7 +130,10 @@ mod tests {
             "scene": {"background": "dark blue", "style": "screenshot"},
             "objects": [{"name": "text"}, {"name": "text"}, {"name": "interface"}, {"name": "button"}, {"name": "text"}],
         }));
-        assert_eq!(r.describe(), "background: dark blue, style: screenshot; objects: text, interface, button");
+        assert_eq!(
+            r.describe(),
+            "background: dark blue, style: screenshot; objects: text, interface, button"
+        );
     }
 
     #[test]

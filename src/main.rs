@@ -37,8 +37,11 @@ Environment:
 ";
 
 // Tried only when the compositor has no data-control protocol (GNOME) or the session is X11.
-const CLIPBOARD_FALLBACKS: [&[&str]; 3] =
-    [&["wl-copy"], &["xclip", "-selection", "clipboard"], &["xsel", "--clipboard", "--input"]];
+const CLIPBOARD_FALLBACKS: [&[&str]; 3] = [
+    &["wl-copy"],
+    &["xclip", "-selection", "clipboard"],
+    &["xsel", "--clipboard", "--input"],
+];
 
 #[derive(Default)]
 struct Args {
@@ -91,8 +94,12 @@ struct TempDir(PathBuf);
 impl TempDir {
     /// Under `$XDG_RUNTIME_DIR` when set, so screenshots never land on disk proper.
     fn new() -> io::Result<Self> {
-        let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
         let path = base.join(format!("shot2text-{}-{nanos}", std::process::id()));
         DirBuilder::new().mode(0o700).create(&path)?;
         Ok(Self(path))
@@ -114,13 +121,25 @@ fn capture(path: &Path) -> Result<bool, String> {
         io::ErrorKind::NotFound => format!("{name} not found: install it to take screenshots"),
         _ => format!("cannot run {name}: {e}"),
     };
-    let region = Command::new("slurp").stderr(Stdio::null()).output().map_err(|e| run("slurp", e))?;
+    let region = Command::new("slurp")
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| run("slurp", e))?;
     if !region.status.success() {
         return Ok(false);
     }
     let region = String::from_utf8_lossy(&region.stdout).trim().to_owned();
-    let grim = Command::new("grim").arg("-g").arg(&region).arg(path).status().map_err(|e| run("grim", e))?;
-    if grim.success() { Ok(true) } else { Err(format!("grim failed: {grim}")) }
+    let grim = Command::new("grim")
+        .arg("-g")
+        .arg(&region)
+        .arg(path)
+        .status()
+        .map_err(|e| run("grim", e))?;
+    if grim.success() {
+        Ok(true)
+    } else {
+        Err(format!("grim failed: {grim}"))
+    }
 }
 
 fn copy_to_clipboard(text: &str) -> bool {
@@ -133,7 +152,9 @@ fn copy_to_clipboard(text: &str) -> bool {
         if !on_path(cmd[0]) {
             continue;
         }
-        let Ok(mut child) = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).spawn() else { continue };
+        let Ok(mut child) = Command::new(cmd[0]).args(&cmd[1..]).stdin(Stdio::piped()).spawn() else {
+            continue;
+        };
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(text.as_bytes());
         }
@@ -162,7 +183,10 @@ fn infer(path: &Path) -> Result<Value, String> {
 
 /// The last `n` characters of `s`.
 fn tail(s: &str, n: usize) -> &str {
-    s.char_indices().rev().nth(n.saturating_sub(1)).map_or(s, |(i, _)| &s[i..])
+    s.char_indices()
+        .rev()
+        .nth(n.saturating_sub(1))
+        .map_or(s, |(i, _)| &s[i..])
 }
 
 /// The first `n` characters of `s`.
@@ -174,21 +198,27 @@ fn pretty(value: &Value) -> String {
     let mut out = Vec::new();
     let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
     let mut serializer = serde_json::Serializer::with_formatter(&mut out, formatter);
-    value.serialize(&mut serializer).expect("a JSON value always serializes");
+    value
+        .serialize(&mut serializer)
+        .expect("a JSON value always serializes");
     String::from_utf8(out).expect("serde_json writes UTF-8")
 }
 
 fn run(args: Args) -> ExitCode {
     let notify = |title: &str, body: &str| {
         if !args.no_notify && on_path("notify-send") {
-            let _ = Command::new("notify-send").args(["-a", "shot2text", title, body]).status();
+            let _ = Command::new("notify-send")
+                .args(["-a", "shot2text", title, body])
+                .status();
         }
     };
 
     // Kept alive until the model has read the file.
     let mut _tmp = None;
     let shot = match &args.file {
-        Some(file) => std::fs::canonicalize(file).or_else(|_| std::path::absolute(file)).unwrap_or_else(|_| file.clone()),
+        Some(file) => std::fs::canonicalize(file)
+            .or_else(|_| std::path::absolute(file))
+            .unwrap_or_else(|_| file.clone()),
         None => {
             let tmp = match TempDir::new() {
                 Ok(tmp) => tmp,
@@ -241,7 +271,10 @@ fn run(args: Args) -> ExitCode {
     } else if args.no_clipboard || copy_to_clipboard(&text) {
         notify("Text copied", head(&text, 300));
     } else {
-        notify("Could not copy text", "No clipboard method worked; the text is on stdout");
+        notify(
+            "Could not copy text",
+            "No clipboard method worked; the text is on stdout",
+        );
         return ExitCode::from(3);
     }
     ExitCode::SUCCESS
@@ -283,7 +316,10 @@ mod tests {
     #[test]
     fn json_is_indented_by_one_space_and_keeps_key_order() {
         let v: Value = serde_json::from_str(r#"{"b": [1, 2], "a": {"c": null}}"#).unwrap();
-        assert_eq!(pretty(&v), "{\n \"b\": [\n  1,\n  2\n ],\n \"a\": {\n  \"c\": null\n }\n}");
+        assert_eq!(
+            pretty(&v),
+            "{\n \"b\": [\n  1,\n  2\n ],\n \"a\": {\n  \"c\": null\n }\n}"
+        );
     }
 
     fn parse(args: &[&str]) -> Parsed {
@@ -292,10 +328,14 @@ mod tests {
 
     #[test]
     fn arguments() {
-        let Parsed::Run(a) = parse(&["--file", "x.png", "--json", "--no-notify"]) else { panic!() };
+        let Parsed::Run(a) = parse(&["--file", "x.png", "--json", "--no-notify"]) else {
+            panic!()
+        };
         assert_eq!(a.file.as_deref(), Some(Path::new("x.png")));
         assert!(a.json && a.no_notify && !a.no_clipboard);
-        let Parsed::Run(a) = parse(&["--file=y.png", "--no-clipboard"]) else { panic!() };
+        let Parsed::Run(a) = parse(&["--file=y.png", "--no-clipboard"]) else {
+            panic!()
+        };
         assert_eq!(a.file.as_deref(), Some(Path::new("y.png")));
         assert!(a.no_clipboard);
         assert!(matches!(parse(&["--help"]), Parsed::Help));

@@ -52,9 +52,17 @@ fn last_error(fallback: &str) -> Error {
     // SAFETY: returns null or a NUL-terminated string the engine keeps until its next call.
     let message = unsafe {
         let ptr = cactus_last_error();
-        if ptr.is_null() { String::new() } else { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
+        if ptr.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(ptr).to_string_lossy().into_owned()
+        }
     };
-    Error(if message.is_empty() { fallback.to_owned() } else { message })
+    Error(if message.is_empty() {
+        fallback.to_owned()
+    } else {
+        message
+    })
 }
 
 pub struct Mirage {
@@ -73,7 +81,9 @@ impl Mirage {
         if unsafe { cactus_models() } & CACTUS_VISION == 0 {
             return Err(Error("the weights are not a Mirage vision model".into()));
         }
-        Ok(Self { out: vec![0; OUT_CAPACITY] })
+        Ok(Self {
+            out: vec![0; OUT_CAPACITY],
+        })
     }
 
     /// Mirage's JSON record for the image: scene, objects, text lines, relations and so on.

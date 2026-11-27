@@ -22,7 +22,13 @@ use std::process::{Command, Stdio};
 
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 
-const MIME_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"];
+const MIME_TYPES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+    "STRING",
+    "TEXT",
+];
 const MANAGERS: [&str; 2] = ["ext_data_control_manager_v1", "zwlr_data_control_manager_v1"];
 
 /// First argument of the background clipboard-owner process. Not for users.
@@ -65,7 +71,10 @@ fn decode_string(payload: &[u8], offset: usize) -> Option<(String, usize)> {
     let len = u32_at(payload, offset)? as usize;
     let start = offset + 4;
     let bytes = payload.get(start..start + len.checked_sub(1)?)?;
-    Some((String::from_utf8_lossy(bytes).into_owned(), start + len.next_multiple_of(4)))
+    Some((
+        String::from_utf8_lossy(bytes).into_owned(),
+        start + len.next_multiple_of(4),
+    ))
 }
 
 fn words(values: &[u32]) -> Vec<u8> {
@@ -98,7 +107,12 @@ impl Connection {
         }
         let sock = UnixStream::connect(&path)
             .or_else(|e| unsupported(format!("cannot connect to {}: {e}", path.display())))?;
-        Ok(Self { sock, buffer: Vec::new(), fds: VecDeque::new(), last_id: Self::DISPLAY })
+        Ok(Self {
+            sock,
+            buffer: Vec::new(),
+            fds: VecDeque::new(),
+            last_id: Self::DISPLAY,
+        })
     }
 
     fn new_id(&mut self) -> u32 {
@@ -121,8 +135,13 @@ impl Connection {
         let mut data = [0u8; 4096];
         let mut space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(16))];
         let mut ancillary = RecvAncillaryBuffer::new(&mut space);
-        let received = recvmsg(&self.sock, &mut [IoSliceMut::new(&mut data)], &mut ancillary, RecvFlags::CMSG_CLOEXEC)
-            .or_else(|e| unsupported(format!("cannot read from the compositor: {e}")))?;
+        let received = recvmsg(
+            &self.sock,
+            &mut [IoSliceMut::new(&mut data)],
+            &mut ancillary,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+        .or_else(|e| unsupported(format!("cannot read from the compositor: {e}")))?;
         for message in ancillary.drain() {
             if let RecvAncillaryMessage::ScmRights(fds) = message {
                 self.fds.extend(fds);
@@ -155,7 +174,11 @@ impl Connection {
                 let message = decode_string(&payload, 8).map(|(m, _)| m).unwrap_or_default();
                 return unsupported(format!("compositor error on object {bad}: {message}"));
             }
-            out.push(Message { object, opcode, payload });
+            out.push(Message {
+                object,
+                opcode,
+                payload,
+            });
         }
         Ok(out)
     }
