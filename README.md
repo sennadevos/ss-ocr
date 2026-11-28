@@ -62,7 +62,7 @@ Exit codes: 0 done, 1 selection cancelled, 2 failure (capture, image, model), 3 
 
 ## Releases and CI
 
-Pushing is the whole process. CI checks every push; a push to `main` that changes `version` in `Cargo.toml` is tagged and released automatically, with the binary attached and notes generated from the commit subjects. `AGENTS.md` describes the cadence and how to write those subjects.
+Merging a pull request is the whole process. `main` is protected: changes arrive through a pull request, which merges once CI is green. CI checks every push; a merge to `main` that changes `version` in `Cargo.toml` is tagged and released automatically, with the binary attached and notes generated from the commit subjects. `AGENTS.md` describes the cadence and how to write those subjects.
 
 ## Files
 
