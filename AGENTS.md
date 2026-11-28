@@ -10,16 +10,16 @@ The overlay takes over every screen and the keyboard. Never run `ss-ocr` without
 
 ## The cadence
 
-Everything after `git push` is automatic. Do not create tags or releases by hand, and do not upload binaries.
+Everything after the merge is automatic. Do not create tags or releases by hand, and do not upload binaries.
 
-1. **Change and push.** Commit to `main`, or to a branch if you want CI's verdict before it lands. `main` is not protected yet; protection (CI must pass, changes through pull requests) comes when the repo goes public. Until then, a red run on `main` is yours to fix straight away.
+1. **Change on a branch, merge through a pull request.** `main` is protected, for admins too: no direct pushes, no force pushes, and a pull request merges only once the `build` check is green on its last commit. No approval is needed. Merge with a rebase (`gh pr merge --rebase`) so every commit subject reaches `main` as written; a squash replaces them with the pull request title plus `(#n)`, and that is what the release notes would then say.
 2. **CI runs on every push and pull request** (`.github/workflows/ci.yml`, job `build`), in a Debian 12 container:
    - `scripts/fetch-engine.sh` fetches the pinned engine and weights (cached);
    - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, which includes `tests/overlay.rs`: the real overlay on a headless sway, driven by a virtual pointer;
    - `cargo build --release`, then `tests/sample.rs` again against that release binary: the real model reads `sample.png` and each line must be within a few characters of `tests/golden/sample.txt`.
 3. **A release happens when the version changes.** After a green build on `main`, job `release` reads `version` from `Cargo.toml`. If there is no tag `v<version>` yet, it tags that commit, creates the GitHub release and attaches the binary CI just built and tested, plus its checksum. If the tag exists, nothing happens.
 
-So to release: bump `version` in `Cargo.toml`, run `cargo update --workspace` so `Cargo.lock` follows (CI builds with `--locked`), commit with the subject `Release <version>`, push. That is all.
+So to release: bump `version` in `Cargo.toml`, run `cargo update --workspace` so `Cargo.lock` follows (CI builds with `--locked`), commit with the subject `Release <version>`, and merge that through a pull request like any other change. That is all.
 
 Pick the version by what users see: patch for fixes, minor for new behaviour or anything a user must adapt to (a renamed binary, a removed flag or variable). Still 0.x, so there is no major yet.
 
